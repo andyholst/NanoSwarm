@@ -1,0 +1,6 @@
+/rust/target/
+/rust/dagger-pipeline/target/
+/.install/
+.DS_Store
+.idea/
+.vscode/

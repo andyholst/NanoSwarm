@@ -1,0 +1,8 @@
+{
+  "bar.title": "NanoSwarm",
+  "bar.tooltip": "Open the NanoSwarm full-screen system console",
+  "panel.title": "NANOSWARM // LCARS CONSOLE",
+  "panel.subtitle": "Select a scan deck",
+  "panel.detail": "Read-only analysis and remediation report.",
+  "panel.status": "Navigation ready; scanning backend tracked separately."
+}
