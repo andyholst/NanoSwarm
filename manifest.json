@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.andyholst.nanoswarm",
+  "name": "NanoSwarm",
+  "version": "0.0.1",
+  "author": "Andy Holst",
+  "license": "MIT",
+  "description": "Omarchy bar widget with a full-screen system console and Rust backend.",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "NanoSwarm",
+    "description": "Open the NanoSwarm full-screen system console",
+    "category": "Utilities",
+    "allowMultiple": false,
+    "defaultSection": "centerEnd"
+  }
+}

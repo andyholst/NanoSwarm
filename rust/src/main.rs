@@ -1,0 +1,258 @@
+use std::{
+    env, fs,
+    io::{self, Read},
+    process::ExitCode,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum Severity {
+    Critical,
+    High,
+    Medium,
+    Low,
+}
+
+impl Severity {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "critical" => Some(Self::Critical),
+            "high" => Some(Self::High),
+            "medium" => Some(Self::Medium),
+            "low" => Some(Self::Low),
+            _ => None,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Critical => "critical",
+            Self::High => "high",
+            Self::Medium => "medium",
+            Self::Low => "low",
+        }
+    }
+}
+
+#[derive(Debug, Eq, PartialEq)]
+struct Vulnerability {
+    name: String,
+    severity: Severity,
+}
+
+fn parse_input(input: &str) -> Result<Vec<Vulnerability>, String> {
+    let mut vulnerabilities = Vec::new();
+
+    for (index, line) in input.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+
+        let mut parts = line.split('|');
+        let name = parts.next().unwrap_or_default().trim();
+        let severity_text = parts.next().unwrap_or_default().trim();
+
+        if name.is_empty() || severity_text.is_empty() || parts.next().is_some() {
+            return Err(format!("line {} must use name|severity", index + 1));
+        }
+
+        let severity = Severity::parse(severity_text)
+            .ok_or_else(|| format!("line {} has invalid severity '{severity_text}'", index + 1))?;
+
+        vulnerabilities.push(Vulnerability {
+            name: name.to_string(),
+            severity,
+        });
+    }
+
+    Ok(vulnerabilities)
+}
+
+fn triage(mut vulnerabilities: Vec<Vulnerability>) -> Vec<Vulnerability> {
+    vulnerabilities.sort_by(|a, b| {
+        a.severity
+            .cmp(&b.severity)
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    vulnerabilities
+}
+
+// Howard Hinnant's civil-calendar algorithms, using days since 1970-01-01.
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let year = year - i64::from(month <= 2);
+    let era = year.div_euclid(400);
+    let year_of_era = year - era * 400;
+    let month = i64::from(month);
+    let day = i64::from(day);
+    let month_prime = (month + 9) % 12;
+    let day_of_year = (153 * month_prime + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let day_of_era = z - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let year = year_of_era + era * 400;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_prime = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_prime + 2) / 5 + 1;
+    let month = month_prime + if month_prime < 10 { 3 } else { -9 };
+    let year = year + i64::from(month <= 2);
+    (year, month as u32, day as u32)
+}
+
+// TNG-style fan mapping: add 340 years to the Gregorian UTC year, then use
+// 2323 as stardate zero and 1000 stardate units per UTC year.
+fn stardate_from_unix(unix_seconds: i64) -> f64 {
+    let days = unix_seconds.div_euclid(86_400);
+    let seconds_of_day = unix_seconds.rem_euclid(86_400);
+    let (year, _, _) = civil_from_days(days);
+    let year_start = days_from_civil(year, 1, 1);
+    let next_year_start = days_from_civil(year + 1, 1, 1);
+    let days_in_year = next_year_start - year_start;
+    let elapsed_days = (days - year_start) as f64 + seconds_of_day as f64 / 86_400.0;
+    let year_fraction = elapsed_days / days_in_year as f64;
+    let tng_year = year + 340;
+    (tng_year - 2323) as f64 * 1000.0 + year_fraction * 1000.0
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = env::args().skip(1).collect();
+
+    if args.len() == 1 && args[0] == "stardate" {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|error| format!("could not read UTC time: {error}"))
+            .map(|duration| duration.as_secs() as i64);
+        match now {
+            Ok(seconds) => {
+                println!("{:.1}", stardate_from_unix(seconds));
+                return ExitCode::SUCCESS;
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
+    if args.len() > 1 {
+        eprintln!("usage: nanoswarm [FILE] | nanoswarm stardate");
+        return ExitCode::from(2);
+    }
+
+    let input = if let Some(path) = args.first() {
+        fs::read_to_string(path).map_err(|error| format!("could not read {path}: {error}"))
+    } else {
+        let mut input = String::new();
+        io::stdin()
+            .read_to_string(&mut input)
+            .map_err(|error| format!("could not read stdin: {error}"))
+            .map(|_| input)
+    };
+
+    let input = match input {
+        Ok(input) => input,
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::from(1);
+        }
+    };
+
+    let vulnerabilities = match parse_input(&input) {
+        Ok(vulnerabilities) => vulnerabilities,
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::from(1);
+        }
+    };
+
+    let vulnerabilities = triage(vulnerabilities);
+    if vulnerabilities.is_empty() {
+        println!("No vulnerabilities found.");
+        return ExitCode::SUCCESS;
+    }
+
+    for vulnerability in vulnerabilities {
+        println!("{}|{}", vulnerability.severity.label(), vulnerability.name);
+    }
+
+    ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{civil_from_days, days_from_civil, parse_input, stardate_from_unix, triage};
+
+    fn unix_from_civil(year: i64, month: u32, day: u32, seconds_of_day: i64) -> i64 {
+        days_from_civil(year, month, day) * 86_400 + seconds_of_day
+    }
+
+    #[test]
+    fn triage_sorts_by_severity_then_name() {
+        let input = "z|low\na|critical\nb|high\na|high\n";
+        let vulnerabilities = triage(parse_input(input).unwrap());
+        let rows: Vec<String> = vulnerabilities
+            .iter()
+            .map(|vulnerability| {
+                format!("{}|{}", vulnerability.severity.label(), vulnerability.name)
+            })
+            .collect();
+
+        assert_eq!(rows, vec!["critical|a", "high|a", "high|b", "low|z"]);
+    }
+
+    #[test]
+    fn rejects_invalid_lines() {
+        assert!(parse_input("missing-separator").is_err());
+        assert!(parse_input("name|unknown").is_err());
+    }
+
+    #[test]
+    fn ignores_blank_lines() {
+        let vulnerabilities = parse_input("\n  \nname|low\n").unwrap();
+        assert_eq!(vulnerabilities.len(), 1);
+    }
+
+    #[test]
+    fn civil_calendar_round_trip() {
+        for (year, month, day) in [(1970, 1, 1), (2024, 2, 29), (2026, 12, 31)] {
+            let days = days_from_civil(year, month, day);
+            assert_eq!(civil_from_days(days), (year, month, day));
+        }
+    }
+
+    #[test]
+    fn stardate_anchors_tng_first_season() {
+        let stardate = stardate_from_unix(unix_from_civil(2024, 1, 1, 0));
+        assert!((stardate - 41_000.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn next_day_in_non_leap_year() {
+        let first = stardate_from_unix(unix_from_civil(2026, 1, 1, 0));
+        let next = stardate_from_unix(unix_from_civil(2026, 1, 2, 0));
+        assert!((next - first - 1000.0 / 365.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn next_day_in_leap_year() {
+        let first = stardate_from_unix(unix_from_civil(2024, 1, 1, 0));
+        let next = stardate_from_unix(unix_from_civil(2024, 1, 2, 0));
+        assert!((next - first - 1000.0 / 366.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn year_boundary_is_continuous() {
+        let last_second = stardate_from_unix(unix_from_civil(2026, 12, 31, 86_399));
+        let next_year = stardate_from_unix(unix_from_civil(2027, 1, 1, 0));
+        assert!((next_year - 44_000.0).abs() < 1e-9);
+        assert!(last_second < next_year);
+        assert!((next_year - last_second) < 0.001);
+    }
+}

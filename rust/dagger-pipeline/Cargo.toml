@@ -1,0 +1,12 @@
+[package]
+name = "nanoswarm-dagger-pipeline"
+version = "0.0.1"
+edition = "2024"
+description = "Dagger SDK pipeline for NanoSwarm Makefile stages"
+license = "MIT"
+
+[dependencies]
+dagger-sdk = "=1.0.0"
+eyre = "0.6"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tracing-subscriber = "0.3"
