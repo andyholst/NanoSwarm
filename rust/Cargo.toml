@@ -29,3 +29,7 @@ harness = false
 [[test]]
 name = "docker_button_gherkin"
 harness = false
+
+[[test]]
+name = "refactor_gherkin"
+harness = false

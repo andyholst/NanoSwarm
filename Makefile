@@ -1,3 +1,5 @@
+# NanoSwarm Makefile stages invoke the Rust Dagger pipeline; do not call stage commands directly.
+
 DAGGER ?= dagger
 DAGGER_VERSION ?= 0.21.12
 DAGGER_SDK_VERSION ?= 1.0.0
@@ -15,10 +17,12 @@ dagger-version-check:
 	case "$$version" in *"v$(DAGGER_VERSION)"*) ;; *) printf 'expected Dagger CLI v%s, got: %s\n' "$(DAGGER_VERSION)" "$$version" >&2; exit 1;; esac
 	@grep -F "dagger-sdk = \"=$(DAGGER_SDK_VERSION)\"" "$(PIPELINE_MANIFEST)" >/dev/null || { printf 'dagger-sdk pin mismatch in %s\n' "$(PIPELINE_MANIFEST)" >&2; exit 1; }
 
+# Run the complete Dagger-backed test suite.
 test: dagger-version-check
 	$(DAGGER_SESSION) cargo run --manifest-path "$(PIPELINE_MANIFEST)" -- test "$(PLUGIN_DIR)"
 	$(MAKE) REPORT_DIR="$(REPORT_DIR)" IMAGE="$(IMAGE)" scan
 
+# Run formatting and clippy through Dagger.
 lint: dagger-version-check
 	$(DAGGER_SESSION) cargo run --manifest-path "$(PIPELINE_MANIFEST)" -- lint "$(PLUGIN_DIR)"
 
