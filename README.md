@@ -39,21 +39,21 @@ stardate = (UTC_year + 340 - 2323) * 1000 + elapsed_fraction_of_UTC_year * 1000
 
 ## Docker image scanning
 
-Run a read-only Trivy scan through the digest-pinned Wolfi Dagger container. The target image is saved as a tarball and is not started or modified:
-
-```sh
-make scan-image IMAGE=docker.io/library/archlinux@sha256:823e937464d1528b306a8e1137ef406b9c56e5fee43c7a19e93684d554af74e1
-```
-
-This older Arch image is a verification fixture. Reports are written to the user data folder outside the Omarchy plugin watch directory:
+Runtime actions invoke the installed pinned `nanoswarm` CLI directly; they never invoke Make or Dagger. Reports are written to the user data folder outside the Omarchy plugin watch directory:
 
 ```text
-~/.local/share/nanoswarm/reports/report.json
+~/.local/share/nanoswarm/reports
 ```
 
-To scan every downloaded local Docker image through the Dagger development pipeline, run `make scan-local-images`. It writes per-image reports under `images/` and combines them into `docker-cve-report.json`. The runtime button uses `nanoswarm scan-local-images`, which lists and exports images through the pinned `bollard` Docker API and runs the pinned Trivy CLI.
+Scan every downloaded local Docker image with:
 
-The Docker images section lists those findings in severity order with severity colors; clicking a finding opens a full-screen top-level detail window with readable package, severity, fix, NVD description, and reference text. The Generate CVE reports button runs `nanoswarm scan-local-images` directly and refreshes the list; Make targets are for development and test validation only. Escape closes the detail and panel. Live NVD/OSV lookups use pinned Rust `ureq` with HTTPS-only requests, a 30-second timeout, and a 2 MiB read limit. Each row has an Agent button for remediation.
+```sh
+nanoswarm scan-local-images ~/.local/share/nanoswarm/reports
+```
+
+The command lists and exports images through the pinned `bollard` Docker API and runs the pinned Trivy 0.77.0 CLI from `~/.local/share/nanoswarm/reports/.trivy/trivy`. It writes per-image reports under `images/` and combines them into `docker-cve-report.json`. A missing CLI or Docker daemon produces a clear error.
+
+The Docker images section lists those findings in severity order with severity colors; clicking a finding opens a full-screen top-level detail window with readable package, severity, fix, NVD description, and reference text. The Generate CVE reports button runs `nanoswarm scan-local-images` directly and refreshes the list. Escape closes the detail and panel. Live NVD/OSV lookups use pinned Rust `ureq` with HTTPS-only requests, a 30-second timeout, and a 2 MiB read limit. Each row has an Agent button for remediation.
 
 Parse and sort the raw report with the Rust CLI:
 
@@ -63,15 +63,14 @@ nanoswarm parse-image-report ~/.local/share/nanoswarm/reports/report.json
 
 ## Package scanning
 
-Run the package scans individually or chain all three scans:
+Package scans also invoke the installed CLI directly. With an Arch Security Tracker JSON at `~/.local/share/nanoswarm/reports/arch-tracker.json`, run:
 
 ```sh
-make scan-arch-packages
-make scan-omarchy-packages
-make scan
+nanoswarm scan-arch-packages ~/.local/share/nanoswarm/reports/arch-tracker.json ~/.local/share/nanoswarm/reports/arch-cve-report.json
+nanoswarm scan-omarchy-packages ~/.local/share/nanoswarm/reports/arch-tracker.json ~/.local/share/nanoswarm/reports/omarchy-cve-report.json
 ```
 
-`make scan` runs `scan-image`, `scan-arch-packages`, and `scan-omarchy-packages`, updating the reports in the user NanoSwarm data reports folder without cleaning old files. Run `make clean` manually to remove old raw Trivy files and CVE reports before a new scan. The new normalized reports are `docker-cve-report.json`, `arch-cve-report.json`, and `omarchy-cve-report.json`. Arch findings use the Arch Security Tracker; Omarchy plugins without a matching advisory are reported as uncovered. `make test` also runs `make scan`, so reports are updated during the test suite without cleaning the folder.
+The normalized reports are `docker-cve-report.json`, `arch-cve-report.json`, and `omarchy-cve-report.json`. Package discovery invokes `pacman -Q` and `omarchy plugin list --json` directly; local image scanning invokes the pinned Trivy CLI at `~/.local/share/nanoswarm/reports/.trivy/trivy`. Arch findings use the Arch Security Tracker; Omarchy plugins without a matching advisory are reported as uncovered. Run `make clean REPORT_DIR=/path/to/reports` manually to remove old raw Trivy files and CVE reports before a new scan.
 
 ## Usage
 
@@ -85,7 +84,7 @@ Run `make hook-check` to validate the hook script and `make hook-install` to ins
 omarchy hook nanoswarm-agent <package-or-config-path>
 ```
 
-The hook invokes the Omarchy default agent with a read-only analysis prompt. It never files maintainer issues automatically.
+The hook invokes the installed `nanoswarm agent-prompt` CLI directly; that CLI invokes the Omarchy default agent directly with a read-only analysis prompt. It never invokes Make or Dagger and never files maintainer issues automatically.
 
 ## Dependencies
 
@@ -97,7 +96,13 @@ The hook invokes the Omarchy default agent with a read-only analysis prompt. It 
 
 All Makefile stages are defined in the Rust Dagger SDK pipeline at `rust/dagger-pipeline` and invoked through `dagger run`:
 
-Rust unit tests cover Trivy JSON parsing, normalized report writing, local image ID deduplication, host-command exit handling, and Trivy exec arguments. The pinned Trivy CLI runs in the Wolfi image during `make scan-image` and `make scan-local-images`.
+Rust unit tests cover Trivy JSON parsing, normalized report writing, local image ID deduplication, and host-command exit handling. The pinned Trivy CLI runs directly when the QML button invokes `nanoswarm scan-local-images`; Make and Dagger run only tests, linting, CI, packaging, installation, and plugin validation.
+
+Fallback CLI integration is tested directly, outside Make and Dagger:
+
+```sh
+cargo test --locked --manifest-path rust/Cargo.toml --test runtime_fallback_cli
+```
 
 ```sh
 make dagger-version-check

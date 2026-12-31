@@ -1,6 +1,6 @@
 [package]
 name = "nanoswarm"
-version = "0.0.2"
+version = "0.0.3"
 edition = "2024"
 description = "NanoSwarm Rust vulnerability-triage backend"
 license = "MIT"
@@ -37,3 +37,10 @@ harness = false
 [[test]]
 name = "worktree_cleanup_gherkin"
 harness = false
+
+[[test]]
+name = "runtime_boundary_gherkin"
+harness = false
+
+[[test]]
+name = "runtime_fallback_cli"

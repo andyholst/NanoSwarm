@@ -269,6 +269,29 @@ pub fn enumerate_omarchy_packages() -> Result<Vec<Package>> {
     Ok(packages)
 }
 
+/// Returns whether an agent prompt is safe to pass as one CLI argument.
+fn valid_agent_prompt(prompt: &str) -> bool {
+    !prompt.trim().is_empty()
+        && prompt.len() <= 4096
+        && !prompt.starts_with('-')
+        && !prompt.contains('\n')
+        && !prompt.contains('\r')
+}
+
+/// Invokes the installed Omarchy agent directly as a runtime fallback CLI.
+pub fn agent_prompt(prompt: &str) -> Result<()> {
+    if !valid_agent_prompt(prompt) {
+        return Err(eyre!("invalid agent prompt"));
+    }
+    let status = Command::new("omarchy")
+        .args(["agent", "prompt", prompt])
+        .status()?;
+    if !status.success() {
+        return Err(eyre!("omarchy agent prompt failed"));
+    }
+    Ok(())
+}
+
 pub fn normalized_package_report(
     section: &str,
     findings: &[PackageFinding],
@@ -695,5 +718,14 @@ mod tests {
     fn fetch_json_rejects_non_https() {
         let error = fetch_json("http://example.invalid").unwrap_err();
         assert!(error.to_string().contains("must use HTTPS"));
+    }
+
+    /// Agent prompts reject unsafe input before invoking the Omarchy CLI.
+    #[test]
+    fn agent_prompt_validation_rejects_unsafe_input() {
+        assert!(valid_agent_prompt("Inspect the selected NanoSwarm CVE."));
+        assert!(!valid_agent_prompt(""));
+        assert!(!valid_agent_prompt("-option"));
+        assert!(!valid_agent_prompt("bad\nprompt"));
     }
 }

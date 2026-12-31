@@ -103,7 +103,7 @@ Panel {
   }
 
   function runAgentForCve(line) {
-    agentProcess.command = ["omarchy", "agent", "prompt", root.agentPromptForCve(line)]
+    agentProcess.command = ["nanoswarm", "agent-prompt", root.agentPromptForCve(line)]
     agentProcess.running = false
     root.close()
     agentProcess.running = true
@@ -588,7 +588,7 @@ Panel {
 
   Process {
     id: agentProcess
-    command: ["omarchy", "agent", "prompt", "Inspect the selected NanoSwarm CVE."]
+    command: ["nanoswarm", "agent-prompt", "Inspect the selected NanoSwarm CVE."]
   }
 
   Process {

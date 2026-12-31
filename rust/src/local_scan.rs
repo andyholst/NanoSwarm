@@ -37,7 +37,7 @@ fn image_reference(repo_tags: &[String], repo_digests: &[String], image_id: &str
 }
 
 /// Runs the pinned Trivy command and returns a bounded error when it fails.
-fn run_command(program: &str, args: &[String]) -> Result<(), String> {
+pub(crate) fn run_command(program: &str, args: &[String]) -> Result<(), String> {
     let output = Command::new(program)
         .args(args)
         .output()

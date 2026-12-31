@@ -16,10 +16,10 @@ Feature: NanoSwarm PR #11 acceptance criteria
     Then findings are printed in severity order
 
   @serial
-  Scenario: Dagger scanner uses pinned Wolfi image and local Docker images
-    Given the scan-image stage
+  Scenario: Dagger validation pipeline never executes application scans
+    Given the Dagger validation pipeline
     When the pipeline and Makefile are read
-    Then Docker save is read-only, Trivy runs in a digest-pinned Wolfi image, `IMAGE=local` scans downloaded Docker image IDs, and Rust tests cover Trivy exec arguments and JSON report writing
+    Then application scan stages and Make scan targets are absent while Rust report tests remain
 
   @serial
   Scenario: Report destination is outside the plugin watch directory
@@ -28,10 +28,10 @@ Feature: NanoSwarm PR #11 acceptance criteria
     Then the default report directory is `~/.local/share/nanoswarm/reports`, outside `~/.config/omarchy/plugins`
 
   @serial
-  Scenario: Older Arch image scan is configured
-    Given an older digest-pinned Arch image
+  Scenario: Direct CLI image scanning is configured
+    Given the direct installed NanoSwarm CLI
     When the README is read
-    Then the older Arch image and user data report path are documented
+    Then the direct scan command and user data report path are documented
 
   @serial
   Scenario: Docker section displays local CVE report

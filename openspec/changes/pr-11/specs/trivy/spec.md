@@ -2,11 +2,11 @@
 
 This OpenSpec change mirrors GitHub issue #11: https://github.com/andyholst/NanoSwarm/issues/11
 
-The pinned Wolfi stage changes are included because issue #11 requires a digest-pinned Wolfi scanner. Local fixture scenarios are implemented by `rust/tests/trivy_gherkin.rs`; the older-image scan is validated by `make scan-image`.
+The direct installed CLI is the only runtime scan path. Local fixture scenarios are implemented by `rust/tests/trivy_gherkin.rs`; Make and Dagger remain validation-only.
 
 ## Requirement: Read-only Trivy image scanning and reporting
 
-The scanner must parse Trivy JSON, sort findings, run through Dagger in a pinned Wolfi image, scan downloaded local Docker images, and write reports outside the Omarchy plugin watch directory.
+The scanner must parse Trivy JSON, sort findings, invoke the installed pinned CLI directly at runtime, scan downloaded local Docker images, and write reports outside the Omarchy plugin watch directory.
 
 ### Scenario: Made-up Trivy JSON is parsed and sorted
 
@@ -24,13 +24,13 @@ Then findings are printed in severity order
 
 Test mapping: `rust/tests/trivy_gherkin.rs` and `rust/tests/cli.rs`.
 
-### Scenario: Dagger scanner uses pinned Wolfi image and local Docker images
+### Scenario: Dagger validation pipeline never executes application scans
 
-Given the scan-image stage
+Given the Dagger validation pipeline
 When the pipeline and Makefile are read
-Then Docker save is read-only, Trivy runs in a digest-pinned Wolfi image, `IMAGE=local` scans downloaded Docker image IDs, and Rust tests cover Trivy exec arguments and JSON report writing
+Then application scan stages and Make scan targets are absent while Rust report tests remain
 
-Test mapping: `rust/tests/trivy_gherkin.rs` and `hooks/rust-pin-check.sh`.
+Test mapping: `rust/tests/trivy_gherkin.rs` and `rust/dagger-pipeline/src/main.rs`.
 
 ### Scenario: Report destination is outside the plugin watch directory
 
@@ -38,15 +38,15 @@ Given the plugin report directory
 When the Makefile is read
 Then the default report directory is `~/.local/share/nanoswarm/reports`, outside `~/.config/omarchy/plugins`
 
-Test mapping: `rust/tests/trivy_gherkin.rs` and `make scan-image`.
+Test mapping: `rust/tests/trivy_gherkin.rs` and `Makefile`.
 
-### Scenario: Older Arch image scan is configured
+### Scenario: Direct CLI image scanning is configured
 
-Given an older digest-pinned Arch image
+Given the direct installed NanoSwarm CLI
 When the README is read
-Then the older Arch image and user data report path are documented
+Then the direct scan command and user data report path are documented
 
-Test mapping: `rust/tests/trivy_gherkin.rs` and `make scan-image`.
+Test mapping: `rust/tests/trivy_gherkin.rs` and `README.md`.
 
 ### Scenario: Docker section displays local CVE report
 
