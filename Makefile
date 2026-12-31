@@ -5,8 +5,10 @@ DAGGER_SESSION = $(DAGGER) run --progress plain
 PIPELINE_MANIFEST ?= $(CURDIR)/rust/dagger-pipeline/Cargo.toml
 PLUGIN_DIR ?= $(CURDIR)
 INSTALL_ROOT ?= $(CURDIR)/.install
+REPORT_DIR ?= $(HOME)/.local/share/nanoswarm/reports
+IMAGE ?= docker.io/library/archlinux@sha256:823e937464d1528b306a8e1137ef406b9c56e5fee43c7a19e93684d554af74e1
 
-.PHONY: dagger-version-check test lint omarchy-plugin-validation plugin-test package install plugin-reinstall hook-check hook-install pr-preflight
+.PHONY: dagger-version-check test lint omarchy-plugin-validation plugin-test package install plugin-reinstall hook-check hook-install clean scan scan-image scan-local-images scan-arch-packages scan-omarchy-packages pr-preflight
 
 dagger-version-check:
 	@version="$$($(DAGGER) version)"; \
@@ -15,6 +17,7 @@ dagger-version-check:
 
 test: dagger-version-check
 	$(DAGGER_SESSION) cargo run --manifest-path "$(PIPELINE_MANIFEST)" -- test "$(PLUGIN_DIR)"
+	$(MAKE) REPORT_DIR="$(REPORT_DIR)" IMAGE="$(IMAGE)" scan
 
 lint: dagger-version-check
 	$(DAGGER_SESSION) cargo run --manifest-path "$(PIPELINE_MANIFEST)" -- lint "$(PLUGIN_DIR)"
@@ -39,6 +42,30 @@ hook-check: dagger-version-check
 
 hook-install: dagger-version-check
 	$(DAGGER_SESSION) cargo run --manifest-path "$(PIPELINE_MANIFEST)" -- hook-install "$(PLUGIN_DIR)"
+
+scan-image: dagger-version-check
+	@test -n "$(IMAGE)" || { printf 'IMAGE is required\n' >&2; exit 1; }
+	CARGO_TARGET_DIR="$(REPORT_DIR)/cargo-target" $(DAGGER_SESSION) cargo run --locked --manifest-path "$(PIPELINE_MANIFEST)" -- scan-image "$(IMAGE)" "$(REPORT_DIR)"
+
+scan-local-images: dagger-version-check
+	CARGO_TARGET_DIR="$(REPORT_DIR)/cargo-target" $(DAGGER_SESSION) cargo run --locked --manifest-path "$(PIPELINE_MANIFEST)" -- scan-image local "$(REPORT_DIR)"
+	@printf 'local image reports written to %s\n' "$(REPORT_DIR)"
+
+scan-arch-packages: dagger-version-check
+	CARGO_TARGET_DIR="$(REPORT_DIR)/cargo-target" $(DAGGER_SESSION) cargo run --locked --manifest-path "$(PIPELINE_MANIFEST)" -- scan-arch-packages "$(PLUGIN_DIR)" "$(REPORT_DIR)"
+
+scan-omarchy-packages: dagger-version-check
+	CARGO_TARGET_DIR="$(REPORT_DIR)/cargo-target" $(DAGGER_SESSION) cargo run --locked --manifest-path "$(PIPELINE_MANIFEST)" -- scan-omarchy-packages "$(PLUGIN_DIR)" "$(REPORT_DIR)"
+
+clean:
+	@test -n "$(REPORT_DIR)" || { printf 'REPORT_DIR is required\n' >&2; exit 1; }
+	@rm -f "$(REPORT_DIR)/report.json" "$(REPORT_DIR)/docker-cve-report.json" "$(REPORT_DIR)/arch-cve-report.json" "$(REPORT_DIR)/omarchy-cve-report.json" "$(REPORT_DIR)/cve-report.txt" "$(REPORT_DIR)/arch-cve-report.txt" "$(REPORT_DIR)/omarchy-cve-report.txt" "$(REPORT_DIR)/arch-tracker.json" "$(REPORT_DIR)/image.tar"
+	@rm -rf "$(REPORT_DIR)/.trivy"
+	@rm -rf "$(REPORT_DIR)/.trivy-cache"
+	@rm -rf "$(REPORT_DIR)/images"
+
+scan: dagger-version-check scan-image scan-arch-packages scan-omarchy-packages
+	@printf 'scan reports written to %s\n' "$(REPORT_DIR)"
 
 pr-preflight:
 	$(MAKE) INSTALL_ROOT="$(INSTALL_ROOT)" dagger-version-check test lint omarchy-plugin-validation package install plugin-test hook-check

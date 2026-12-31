@@ -1,3 +1,9 @@
+//! NanoSwarm Rust vulnerability-triage CLI and unit tests.
+
+mod local_scan;
+mod packages;
+mod scanner;
+
 use std::{
     env, fs,
     io::{self, Read},
@@ -5,31 +11,35 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+/// Severity ranking used for vulnerability reports.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-enum Severity {
+pub(crate) enum Severity {
     Critical,
     High,
     Medium,
     Low,
+    Unknown,
 }
 
 impl Severity {
-    fn parse(value: &str) -> Option<Self> {
-        match value {
+    pub(crate) fn parse(value: &str) -> Option<Self> {
+        match value.to_ascii_lowercase().as_str() {
             "critical" => Some(Self::Critical),
             "high" => Some(Self::High),
             "medium" => Some(Self::Medium),
             "low" => Some(Self::Low),
+            "unknown" => Some(Self::Unknown),
             _ => None,
         }
     }
 
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Critical => "critical",
             Self::High => "high",
             Self::Medium => "medium",
             Self::Low => "low",
+            Self::Unknown => "unknown",
         }
     }
 }
@@ -121,7 +131,8 @@ fn stardate_from_unix(unix_seconds: i64) -> f64 {
     (tng_year - 2323) as f64 * 1000.0 + year_fraction * 1000.0
 }
 
-fn main() -> ExitCode {
+#[tokio::main]
+async fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
 
     if args.len() == 1 && args[0] == "stardate" {
@@ -141,8 +152,168 @@ fn main() -> ExitCode {
         }
     }
 
+    if args.len() == 2 && args[0] == "parse-image-report" {
+        let json = match std::fs::read_to_string(&args[1]) {
+            Ok(json) => json,
+            Err(error) => {
+                eprintln!("could not read report: {error}");
+                return ExitCode::from(1);
+            }
+        };
+        match scanner::parse_trivy_json(&args[1], &json) {
+            Ok(findings) => {
+                for finding in scanner::triage_findings(findings) {
+                    println!(
+                        "{}|{}|{}|{}|{}",
+                        finding.image,
+                        finding.package,
+                        finding.cve,
+                        finding.severity.label(),
+                        finding.fixed_version.as_deref().unwrap_or("")
+                    );
+                }
+                return ExitCode::SUCCESS;
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
+    if args.len() == 4 && args[0] == "write-image-report" {
+        match scanner::write_image_report(&args[1], &args[2], &args[3]) {
+            Ok(()) => return ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
+    if args.len() == 3 && args[0] == "write-local-image-report" {
+        match scanner::write_local_image_report(&args[2], &args[1]) {
+            Ok(()) => return ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
+    if args.len() == 2 && args[0] == "scan-local-images" {
+        match local_scan::scan_local_images(&args[1]).await {
+            Ok(()) => return ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
+    if args.len() == 2 && args[0] == "list-cves" {
+        match packages::list_cves(&args[1]) {
+            Ok(report) => {
+                print!("{report}");
+                return ExitCode::SUCCESS;
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
+    if args.len() == 3 && args[0] == "cve-detail" {
+        let index = match args[2].parse::<usize>() {
+            Ok(index) => index,
+            Err(error) => {
+                eprintln!("invalid CVE index: {error}");
+                return ExitCode::from(2);
+            }
+        };
+        match packages::cve_detail(&args[1], index) {
+            Ok(detail) => {
+                println!("{detail}");
+                return ExitCode::SUCCESS;
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
+    if args.len() == 3 && args[0] == "cve-detail-by-id" {
+        match packages::cve_detail_by_id(&args[1], &args[2]) {
+            Ok(detail) => {
+                println!("{detail}");
+                return ExitCode::SUCCESS;
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
+    if args.len() == 2 && args[0] == "cve-live" {
+        match packages::cve_live_detail(&args[1]) {
+            Ok(detail) => {
+                println!("{detail}");
+                return ExitCode::SUCCESS;
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
+    if args.len() == 3 && args[0] == "cve-detail-live" {
+        let index = match args[2].parse::<usize>() {
+            Ok(index) => index,
+            Err(error) => {
+                eprintln!("invalid CVE index: {error}");
+                return ExitCode::from(2);
+            }
+        };
+        match packages::cve_detail_live(&args[1], index) {
+            Ok(detail) => {
+                println!("{detail}");
+                return ExitCode::SUCCESS;
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
+    if args.len() == 3 && args[0] == "scan-arch-packages" {
+        match packages::write_arch_report(&args[1], &args[2]) {
+            Ok(()) => return ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
+    if args.len() == 3 && args[0] == "scan-omarchy-packages" {
+        match packages::write_omarchy_report(&args[1], &args[2]) {
+            Ok(()) => return ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
     if args.len() > 1 {
-        eprintln!("usage: nanoswarm [FILE] | nanoswarm stardate");
+        eprintln!(
+            "usage: nanoswarm [FILE] | nanoswarm stardate | nanoswarm parse-image-report FILE | nanoswarm write-image-report INPUT_JSON OUTPUT_JSON IMAGE | nanoswarm write-local-image-report IMAGES_DIR OUTPUT_JSON | nanoswarm scan-local-images REPORT_DIR | nanoswarm list-cves FILE | nanoswarm cve-detail FILE INDEX | nanoswarm cve-detail-by-id FILE CVE | nanoswarm cve-live CVE | nanoswarm cve-detail-live FILE INDEX | nanoswarm scan-arch-packages TRACKER_JSON OUTPUT_JSON | nanoswarm scan-omarchy-packages TRACKER_JSON OUTPUT_JSON"
+        );
         return ExitCode::from(2);
     }
 
@@ -210,7 +381,8 @@ mod tests {
     #[test]
     fn rejects_invalid_lines() {
         assert!(parse_input("missing-separator").is_err());
-        assert!(parse_input("name|unknown").is_err());
+        assert!(parse_input("name|invalid").is_err());
+        assert!(parse_input("name|unknown").is_ok());
     }
 
     #[test]

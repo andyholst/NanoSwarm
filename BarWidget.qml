@@ -68,6 +68,9 @@ BarWidget {
     function show(): void { root.open() }
     function hide(): void { root.close() }
     function toggle(): void { root.togglePanel() }
+    function showCveDetail(line: string): void {
+      if (panelLoader.item) panelLoader.item.showImageReportDetail(line)
+    }
   }
 
   BarIconButton {

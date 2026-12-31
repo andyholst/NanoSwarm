@@ -6,6 +6,7 @@ description: Use when running NanoSwarm tests, linting, Omarchy validation, pack
 # NanoSwarm Dagger workflow
 
 - All Makefile stages are defined in the Rust Dagger SDK pipeline at `rust/dagger-pipeline` and invoked through `dagger run`; do not call stage commands directly in the Makefile.
+- QML runtime actions must invoke the installed Rust CLI directly; Make targets are for development and test validation only.
 - Run `make dagger-version-check` before stages to verify the Dagger CLI and pinned SDK versions.
 - Run `make test` and `make lint` before packaging.
 - Run `make omarchy-plugin-validation` to validate the manifest and render the plugin preview.
@@ -15,3 +16,4 @@ description: Use when running NanoSwarm tests, linting, Omarchy validation, pack
 - For every PR, run the complete suite: `make test`, `make lint`, `make omarchy-plugin-validation`, `make package`, `make install INSTALL_ROOT=/path/to/install/root`, `make plugin-test`, and `make hook-check`.
 - Bump the patch version by `0.0.1` in both `rust/Cargo.toml` and `manifest.json` for each PR.
 - Do not push directly to `main` or merge without user approval.
+- For PR metadata, follow `skills/nanoswarm-pr/SKILL.md` and run `hooks/pr-close-check.sh` before creating or updating the PR.

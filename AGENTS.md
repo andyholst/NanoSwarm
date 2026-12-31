@@ -57,3 +57,15 @@ make hook-check
 - Plugin UI acceptance criteria may invoke Omarchy validation stages from the Cucumber steps or through the corresponding Make targets.
 - Do not mark an acceptance criterion tested until its mapped test or validation stage has actually run and passed.
 - Before updating or creating a PR, run `make pr-preflight` or `hooks/pr-preflight.sh`. The hook fetches the latest `origin/main`, diffs against it, and runs the full suite through Make and the Rust Dagger pipeline.
+- Squash each PR into one atomic commit. Use exactly one literal `closes #N` in the commit message and exactly one in the PR body. Do not add a separate `Issue #N` line, repeat `#N` in the PR title, or add a full issue URL to the PR body. Run `hooks/pr-close-check.sh <pr-title> <pr-body-file>` before creating or updating the PR.
+- Before starting work in a new worktree, fetch the upstream remote and pull or rebase onto the latest upstream `main`; never start from a stale branch.
+
+## Rust code standards
+
+- All Rust code and tests must have module documentation and clear function/type documentation.
+- Follow clean design patterns, reuse common functions and generics, use snake_case for functions/models, lowercase hyphenated package names, and dedicated test-target names.
+- Keep every `.rs` file at most 1000 lines; split modules when needed.
+- Pin every direct Rust dependency with an exact `=version` in `Cargo.toml` and commit `Cargo.lock`; pin all Dagger engine images by `sha256` digest.
+- Every Dagger engine stage runs in a digest-pinned Chainguard Wolfi image with pinned CLIs.
+- `hooks/rust-pin-check.sh` enforces exact pins and runs from `hooks/pr-preflight.sh`.
+- `hooks/rust-style-check.sh` enforces the line limit and module documentation and runs from `hooks/pr-preflight.sh`.

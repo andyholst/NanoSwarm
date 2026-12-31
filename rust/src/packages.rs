@@ -1,0 +1,699 @@
+//! Package, advisory, and normalized CVE report handling.
+
+use eyre::{Result, eyre};
+use serde_json::{Value, json};
+use std::cmp::Ordering;
+use std::fs;
+use std::process::Command;
+use std::time::Duration;
+
+const MAX_JSON_BYTES: usize = 2 * 1024 * 1024;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Package {
+    pub name: String,
+    pub version: String,
+    pub source: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PackageFinding {
+    pub package: Package,
+    pub cve: String,
+    pub severity: String,
+    pub fixed_version: Option<String>,
+    pub source: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct ArchAdvisory {
+    pub name: String,
+    pub packages: Vec<String>,
+    pub severity: String,
+    pub status: String,
+    pub fixed_version: Option<String>,
+    pub issues: Vec<String>,
+}
+
+pub fn parse_arch_tracker(text: &str) -> Result<Vec<ArchAdvisory>> {
+    let value: Value =
+        serde_json::from_str(text).map_err(|error| eyre!("invalid Arch tracker JSON: {error}"))?;
+    let entries = value
+        .as_array()
+        .ok_or_else(|| eyre!("Arch tracker JSON must be an array"))?;
+    let mut advisories = Vec::new();
+    for entry in entries {
+        let packages = entry["packages"]
+            .as_array()
+            .ok_or_else(|| eyre!("Arch tracker entry has no packages array"))?
+            .iter()
+            .map(|value| value.as_str().unwrap_or_default().to_string())
+            .collect();
+        let issues = entry["issues"]
+            .as_array()
+            .map(|values| {
+                values
+                    .iter()
+                    .map(|value| value.as_str().unwrap_or_default().to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        advisories.push(ArchAdvisory {
+            name: entry["name"].as_str().unwrap_or_default().to_string(),
+            packages,
+            severity: entry["severity"].as_str().unwrap_or("Unknown").to_string(),
+            status: entry["status"].as_str().unwrap_or("Unknown").to_string(),
+            fixed_version: entry["fixed"].as_str().map(str::to_string),
+            issues,
+        });
+    }
+    Ok(advisories)
+}
+
+/// Compares Arch version strings closely enough for tracker fixed-version checks.
+/// Numeric runs are compared numerically and alphabetic runs lexicographically.
+pub fn arch_version_less(left: &str, right: &str) -> bool {
+    compare_arch_versions(left, right) == Ordering::Less
+}
+
+fn compare_arch_versions(left: &str, right: &str) -> Ordering {
+    let (left_epoch, left_rest) = split_epoch(left);
+    let (right_epoch, right_rest) = split_epoch(right);
+    let epoch_order = left_epoch.cmp(&right_epoch);
+    if epoch_order != Ordering::Equal {
+        return epoch_order;
+    }
+    let (left_upstream, left_pkgrel) = split_pkgrel(left_rest);
+    let (right_upstream, right_pkgrel) = split_pkgrel(right_rest);
+    let upstream_order = compare_version_segment(left_upstream, right_upstream);
+    if upstream_order != Ordering::Equal {
+        return upstream_order;
+    }
+    compare_version_segment(left_pkgrel, right_pkgrel)
+}
+
+fn split_epoch(version: &str) -> (u64, &str) {
+    if let Some((epoch, rest)) = version.split_once(':') {
+        (epoch.parse().unwrap_or(0), rest)
+    } else {
+        (0, version)
+    }
+}
+
+fn split_pkgrel(version: &str) -> (&str, &str) {
+    if let Some(index) = version.rfind('-') {
+        (&version[..index], &version[index + 1..])
+    } else {
+        (version, "0")
+    }
+}
+
+fn compare_version_segment(left: &str, right: &str) -> Ordering {
+    let left_chars: Vec<char> = left.chars().collect();
+    let right_chars: Vec<char> = right.chars().collect();
+    let (mut i, mut j) = (0, 0);
+    while i < left_chars.len() && j < right_chars.len() {
+        let left_digit = left_chars[i].is_ascii_digit();
+        let right_digit = right_chars[j].is_ascii_digit();
+        if left_digit != right_digit {
+            return if left_digit {
+                Ordering::Greater
+            } else {
+                Ordering::Less
+            };
+        }
+        let left_end = run_end(&left_chars, i, left_digit);
+        let right_end = run_end(&right_chars, j, right_digit);
+        let left_run: String = left_chars[i..left_end].iter().collect();
+        let right_run: String = right_chars[j..right_end].iter().collect();
+        let order = if left_digit {
+            compare_numeric_run(&left_run, &right_run)
+        } else {
+            left_run.cmp(&right_run)
+        };
+        if order != Ordering::Equal {
+            return order;
+        }
+        i = left_end;
+        j = right_end;
+    }
+    if i < left_chars.len() {
+        return if left_chars[i].is_ascii_digit() {
+            Ordering::Greater
+        } else {
+            Ordering::Less
+        };
+    }
+    if j < right_chars.len() {
+        return if right_chars[j].is_ascii_digit() {
+            Ordering::Less
+        } else {
+            Ordering::Greater
+        };
+    }
+    Ordering::Equal
+}
+
+fn run_end(chars: &[char], start: usize, digit: bool) -> usize {
+    let mut end = start;
+    while end < chars.len() && chars[end].is_ascii_digit() == digit {
+        end += 1;
+    }
+    end
+}
+
+fn compare_numeric_run(left: &str, right: &str) -> Ordering {
+    let left = left.trim_start_matches('0');
+    let right = right.trim_start_matches('0');
+    left.len().cmp(&right.len()).then_with(|| left.cmp(right))
+}
+
+pub fn scan_packages(
+    packages: &[Package],
+    advisories: &[ArchAdvisory],
+) -> (Vec<PackageFinding>, Vec<Package>) {
+    let mut findings = Vec::new();
+    let mut uncovered = Vec::new();
+    for package in packages {
+        let mut matched = false;
+        for advisory in advisories {
+            if advisory.status == "Not affected" || !advisory.packages.contains(&package.name) {
+                continue;
+            }
+            if let Some(fixed) = &advisory.fixed_version
+                && !arch_version_less(&package.version, fixed)
+            {
+                continue;
+            }
+            matched = true;
+            let cves = if advisory.issues.is_empty() {
+                vec![advisory.name.clone()]
+            } else {
+                advisory.issues.clone()
+            };
+            for cve in cves {
+                findings.push(PackageFinding {
+                    package: package.clone(),
+                    cve,
+                    severity: advisory.severity.clone(),
+                    fixed_version: advisory.fixed_version.clone(),
+                    source: package.source.clone(),
+                });
+            }
+        }
+        if !matched {
+            uncovered.push(package.clone());
+        }
+    }
+    (findings, uncovered)
+}
+
+pub fn enumerate_arch_packages() -> Result<Vec<Package>> {
+    let output = Command::new("pacman").arg("-Q").output()?;
+    if !output.status.success() {
+        return Err(eyre!(
+            "pacman -Q failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    let text = String::from_utf8(output.stdout)
+        .map_err(|error| eyre!("pacman output was not UTF-8: {error}"))?;
+    let mut packages = Vec::new();
+    for line in text.lines() {
+        let mut fields = line.split_whitespace();
+        if let (Some(name), Some(version)) = (fields.next(), fields.next()) {
+            packages.push(Package {
+                name: name.to_string(),
+                version: version.to_string(),
+                source: "arch".into(),
+            });
+        }
+    }
+    Ok(packages)
+}
+
+pub fn enumerate_omarchy_packages() -> Result<Vec<Package>> {
+    let output = Command::new("omarchy")
+        .args(["plugin", "list", "--json"])
+        .output()?;
+    if !output.status.success() {
+        return Err(eyre!(
+            "omarchy plugin list --json failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    let value: Value = serde_json::from_slice(&output.stdout)
+        .map_err(|error| eyre!("invalid omarchy plugin JSON: {error}"))?;
+    let entries = value
+        .as_array()
+        .ok_or_else(|| eyre!("omarchy plugin JSON must be an array"))?;
+    let home = std::env::var("HOME").map_err(|error| eyre!("HOME is not set: {error}"))?;
+    let mut packages = Vec::new();
+    for entry in entries {
+        let id = entry["id"].as_str().unwrap_or_default();
+        if id.is_empty() {
+            continue;
+        }
+        let manifest_path = format!("{home}/.config/omarchy/plugins/{id}/manifest.json");
+        let version = fs::read_to_string(manifest_path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .and_then(|manifest| manifest["version"].as_str().map(str::to_string))
+            .unwrap_or_else(|| "unknown".into());
+        packages.push(Package {
+            name: id.to_string(),
+            version,
+            source: "omarchy".into(),
+        });
+    }
+    Ok(packages)
+}
+
+pub fn normalized_package_report(
+    section: &str,
+    findings: &[PackageFinding],
+    uncovered: &[Package],
+) -> Value {
+    let finding_values: Vec<Value> = findings
+        .iter()
+        .map(|finding| {
+            let fix = match &finding.fixed_version {
+                Some(version) => json!({
+                    "status": "available",
+                    "fixed_version": version,
+                }),
+                None => json!({
+                    "status": "none",
+                    "reason": "no fixed version published",
+                }),
+            };
+            json!({
+                "cve": finding.cve,
+                "package": finding.package.name,
+                "installed_version": finding.package.version,
+                "severity": finding.severity,
+                "status": "affected",
+                "fix": fix,
+                "url": format!("https://nvd.nist.gov/vuln/{}", finding.cve),
+                "source": finding.source,
+            })
+        })
+        .collect();
+    let uncovered_values: Vec<Value> = uncovered
+        .iter()
+        .map(|package| {
+            json!({
+                "package": package.name,
+                "installed_version": package.version,
+                "status": "uncovered",
+                "source": package.source,
+                "reason": "no matching advisory",
+            })
+        })
+        .collect();
+    json!({
+        "schema": "nanoswarm.cve-report.v1",
+        "section": section,
+        "findings": finding_values,
+        "uncovered": uncovered_values,
+    })
+}
+
+pub fn write_arch_report(tracker_path: &str, output_path: &str) -> Result<()> {
+    let tracker = fs::read_to_string(tracker_path)
+        .map_err(|error| eyre!("read Arch tracker {tracker_path}: {error}"))?;
+    let advisories = parse_arch_tracker(&tracker)?;
+    let packages = enumerate_arch_packages()?;
+    let (findings, _) = scan_packages(&packages, &advisories);
+    let report = normalized_package_report("arch", &findings, &[]);
+    let pretty = serde_json::to_string_pretty(&report)
+        .map_err(|error| eyre!("serialize Arch report: {error}"))?;
+    fs::write(output_path, pretty).map_err(|error| eyre!("write {output_path}: {error}"))
+}
+
+pub fn write_omarchy_report(tracker_path: &str, output_path: &str) -> Result<()> {
+    let tracker = fs::read_to_string(tracker_path)
+        .map_err(|error| eyre!("read Arch tracker {tracker_path}: {error}"))?;
+    let advisories = parse_arch_tracker(&tracker)?;
+    let packages = enumerate_omarchy_packages()?;
+    let (findings, uncovered) = scan_packages(&packages, &advisories);
+    let report = normalized_package_report("omarchy", &findings, &uncovered);
+    let pretty = serde_json::to_string_pretty(&report)
+        .map_err(|error| eyre!("serialize Omarchy report: {error}"))?;
+    fs::write(output_path, pretty).map_err(|error| eyre!("write Omarchy report: {error}"))
+}
+
+pub fn list_cves(report_path: &str) -> Result<String> {
+    let text = fs::read_to_string(report_path)
+        .map_err(|error| eyre!("read CVE report {report_path}: {error}"))?;
+    let value: Value =
+        serde_json::from_str(&text).map_err(|error| eyre!("invalid CVE report JSON: {error}"))?;
+    let mut lines = Vec::new();
+    if let Some(findings) = value["findings"].as_array() {
+        for finding in findings {
+            let cve = finding["cve"].as_str().unwrap_or_default();
+            let package = finding["package"].as_str().unwrap_or_default();
+            let severity = finding["severity"].as_str().unwrap_or_default();
+            let fix_status = finding["fix"]["status"].as_str().unwrap_or("unknown");
+            let fixed_version = finding["fix"]["fixed_version"].as_str().unwrap_or("none");
+            lines.push(format!(
+                "{cve}|{package}|{severity}|{fix_status}|{fixed_version}"
+            ));
+        }
+    }
+    if let Some(uncovered) = value["uncovered"].as_array() {
+        for entry in uncovered {
+            let package = entry["package"].as_str().unwrap_or_default();
+            lines.push(format!("uncovered|{package}|no matching advisory"));
+        }
+    }
+    Ok(if lines.is_empty() {
+        "No CVE findings.\n".into()
+    } else {
+        lines.join("\n") + "\n"
+    })
+}
+
+pub fn cve_detail(report_path: &str, index: usize) -> Result<String> {
+    let text = fs::read_to_string(report_path)
+        .map_err(|error| eyre!("read CVE report {report_path}: {error}"))?;
+    let value: Value =
+        serde_json::from_str(&text).map_err(|error| eyre!("invalid CVE report JSON: {error}"))?;
+    let findings = value["findings"]
+        .as_array()
+        .ok_or_else(|| eyre!("CVE report has no findings array"))?;
+    let finding = findings
+        .get(index)
+        .ok_or_else(|| eyre!("CVE index {index} is out of range"))?;
+    serde_json::to_string_pretty(finding).map_err(|error| eyre!("serialize CVE detail: {error}"))
+}
+
+pub fn cve_detail_by_id(report_path: &str, cve: &str) -> Result<String> {
+    let text = fs::read_to_string(report_path)
+        .map_err(|error| eyre!("read CVE report {report_path}: {error}"))?;
+    let value: Value =
+        serde_json::from_str(&text).map_err(|error| eyre!("invalid CVE report JSON: {error}"))?;
+    let findings = value["findings"]
+        .as_array()
+        .ok_or_else(|| eyre!("CVE report has no findings array"))?;
+    let finding = findings
+        .iter()
+        .find(|finding| finding["cve"].as_str() == Some(cve))
+        .ok_or_else(|| eyre!("CVE {cve} is not present in the report"))?;
+    serde_json::to_string_pretty(finding).map_err(|error| eyre!("serialize CVE detail: {error}"))
+}
+
+/// Returns whether a string is a safe CVE identifier for an HTTPS URL.
+fn valid_cve_identifier(cve: &str) -> bool {
+    !cve.is_empty()
+        && cve
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '-')
+}
+
+/// Fetches a bounded JSON response from an explicit HTTPS endpoint.
+fn fetch_json(url: &str) -> Result<Value> {
+    if !url.starts_with("https://") {
+        return Err(eyre!("CVE lookup URL must use HTTPS"));
+    }
+    let config = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(30)))
+        .https_only(true)
+        .max_redirects(2)
+        .build();
+    let agent = ureq::Agent::new_with_config(config);
+    let mut http_response = agent
+        .get(url)
+        .header("Accept", "application/json")
+        .header("User-Agent", "NanoSwarm/0.0.2")
+        .call()
+        .map_err(|error| eyre!("HTTPS request failed: {error}"))?;
+    let bytes = http_response
+        .body_mut()
+        .with_config()
+        .limit(MAX_JSON_BYTES as u64 + 1)
+        .read_to_vec()
+        .map_err(|error| eyre!("could not read HTTPS response: {error}"))?;
+    if bytes.len() > MAX_JSON_BYTES {
+        return Err(eyre!("JSON response exceeds {MAX_JSON_BYTES} bytes"));
+    }
+    serde_json::from_slice(&bytes).map_err(|error| eyre!("parse JSON response: {error}"))
+}
+
+/// Returns a bounded string field for human-readable display.
+fn detail_text(value: &Value, key: &str) -> Option<String> {
+    value[key]
+        .as_str()
+        .map(|text| text.chars().take(4096).collect())
+}
+
+/// Formats a local report finding as readable text, including its fix.
+fn format_local_finding(finding: &Value) -> String {
+    let cve = detail_text(finding, "cve").unwrap_or_else(|| "Unknown CVE".into());
+    let package = detail_text(finding, "package").unwrap_or_else(|| "unknown".into());
+    let mut lines = vec![cve, format!("Package: {package}")];
+    for (key, label) in [
+        ("image", "Image/target"),
+        ("installed_version", "Installed version"),
+        ("severity", "Severity"),
+        ("source", "Source"),
+    ] {
+        if let Some(value) = detail_text(finding, key) {
+            lines.push(format!("{label}: {value}"));
+        }
+    }
+    let fix = &finding["fix"];
+    let status = detail_text(fix, "status").unwrap_or_else(|| "unknown".into());
+    if let Some(version) = detail_text(fix, "fixed_version") {
+        lines.push(format!("Fix: {status}; fixed version: {version}"));
+    } else {
+        lines.push(format!("Fix: {status}; no fixed version published"));
+    }
+    if let Some(url) = detail_text(finding, "url") {
+        lines.push(format!("NVD: {url}"));
+    }
+    lines.join("\n")
+}
+
+/// Formats the first NVD vulnerability record as readable text.
+fn format_nvd_record(record: &Value) -> String {
+    let vulnerability = record["vulnerabilities"]
+        .as_array()
+        .and_then(|values| values.first());
+    let Some(vulnerability) = vulnerability else {
+        return "NVD detail: no vulnerability record returned".into();
+    };
+    let cve = &vulnerability["cve"];
+    let mut lines = vec!["NVD detail:".into()];
+    let description = cve["descriptions"]
+        .as_array()
+        .and_then(|values| {
+            values
+                .iter()
+                .find(|value| value["lang"].as_str() == Some("en"))
+                .or_else(|| values.first())
+        })
+        .and_then(|value| detail_text(value, "value"));
+    if let Some(description) = description {
+        lines.push(format!("Description: {description}"));
+    }
+    for key in ["cvssMetricV31", "cvssMetricV30"] {
+        if let Some(metric) = cve["metrics"][key]
+            .as_array()
+            .and_then(|values| values.first())
+            && let Some(score) = metric["cvssData"]["baseScore"].as_f64()
+        {
+            let severity = metric["cvssData"]["baseSeverity"]
+                .as_str()
+                .unwrap_or("unknown");
+            lines.push(format!("CVSS: {score} ({severity})"));
+            break;
+        }
+    }
+    if let Some(status) = detail_text(cve, "vulnStatus") {
+        lines.push(format!("Status: {status}"));
+    }
+    if let Some(values) = cve["references"].as_array() {
+        let references: Vec<String> = values
+            .iter()
+            .take(5)
+            .filter_map(|value| detail_text(value, "url"))
+            .collect();
+        if !references.is_empty() {
+            lines.push("References:".into());
+            for url in references {
+                lines.push(format!("- {url}"));
+            }
+        }
+    }
+    lines.join("\n")
+}
+
+/// Formats an OSV record as readable text for the IPC fallback.
+fn format_osv_record(cve: &str, record: &Value, url: &str) -> String {
+    let mut lines = vec![format!("{cve} (OSV)")];
+    if let Some(summary) = detail_text(record, "summary") {
+        lines.push(format!("Summary: {summary}"));
+    }
+    if let Some(description) = detail_text(record, "details") {
+        lines.push(format!("Description: {description}"));
+    }
+    if let Some(values) = record["severity"].as_array()
+        && let Some(score) = values.first().and_then(|value| detail_text(value, "score"))
+    {
+        lines.push(format!("Severity: {score}"));
+    }
+    if let Some(values) = record["references"].as_array() {
+        let references: Vec<String> = values
+            .iter()
+            .take(5)
+            .filter_map(|value| detail_text(value, "url"))
+            .collect();
+        if !references.is_empty() {
+            lines.push("References:".into());
+            for url in references {
+                lines.push(format!("- {url}"));
+            }
+        }
+    }
+    lines.push(format!("OSV: {url}"));
+    lines.push(format!("NVD: https://nvd.nist.gov/vuln/detail/{cve}"));
+    lines.join("\n")
+}
+
+/// Fetches live OSV detail for a CVE.
+pub fn cve_live_detail(cve: &str) -> Result<String> {
+    if !valid_cve_identifier(cve) {
+        return Err(eyre!("invalid CVE identifier"));
+    }
+    let url = format!("https://api.osv.dev/v1/vulns/{cve}");
+    let record = fetch_json(&url).map_err(|error| eyre!("OSV lookup failed: {error}"))?;
+    Ok(format_osv_record(cve, &record, &url))
+}
+
+/// Combines the selected local report finding with live NVD detail.
+pub fn cve_detail_live(report_path: &str, index: usize) -> Result<String> {
+    let local_text = cve_detail(report_path, index)?;
+    let local_finding: Value = serde_json::from_str(&local_text)
+        .map_err(|error| eyre!("parse local CVE detail: {error}"))?;
+    let cve = local_finding["cve"]
+        .as_str()
+        .ok_or_else(|| eyre!("CVE report finding has no CVE identifier"))?;
+    if !valid_cve_identifier(cve) {
+        return Err(eyre!("invalid CVE identifier"));
+    }
+    let database_url = format!("https://services.nvd.nist.gov/rest/json/cves/2.0?cveId={cve}");
+    let mut detail = format_local_finding(&local_finding);
+    detail.push_str(&format!(
+        "\n\nNVD page: https://nvd.nist.gov/vuln/detail/{cve}\n"
+    ));
+    match fetch_json(&database_url) {
+        Ok(record) => detail.push_str(&format_nvd_record(&record)),
+        Err(error) => detail.push_str(&format!("NVD lookup failed: {error}")),
+    }
+    Ok(detail)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detail_by_id_returns_full_json_with_url() {
+        let dir = std::env::temp_dir().join(format!("nanoswarm-detail-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("report.json");
+        let report = json!({
+            "schema": "nanoswarm.cve-report.v1",
+            "section": "arch",
+            "findings": [{
+                "cve": "CVE-2026-0001",
+                "package": "openssl",
+                "severity": "high",
+                "fix": {"status": "available", "fixed_version": "3.0.1"},
+                "url": "https://nvd.nist.gov/vuln/CVE-2026-0001"
+            }],
+            "uncovered": []
+        });
+        fs::write(&path, serde_json::to_string_pretty(&report).unwrap()).unwrap();
+        let detail = cve_detail_by_id(path.to_str().unwrap(), "CVE-2026-0001").unwrap();
+        assert!(detail.contains("\"package\": \"openssl\""));
+        assert!(detail.contains("\"url\": \"https://nvd.nist.gov/vuln/CVE-2026-0001\""));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Selects the exact finding index when a report contains duplicate CVEs.
+    #[test]
+    fn detail_by_index_selects_exact_finding() {
+        let dir = std::env::temp_dir().join(format!("nanoswarm-index-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("report.json");
+        let report = json!({
+            "schema": "nanoswarm.cve-report.v1",
+            "section": "docker",
+            "findings": [
+                {"cve": "CVE-2026-0001", "package": "openssl"},
+                {"cve": "CVE-2026-0001", "package": "zlib"}
+            ],
+            "uncovered": []
+        });
+        fs::write(&path, serde_json::to_string_pretty(&report).unwrap()).unwrap();
+        let detail = cve_detail(path.to_str().unwrap(), 1).unwrap();
+        assert!(detail.contains("\"package\": \"zlib\""));
+        assert!(!detail.contains("\"package\": \"openssl\""));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn live_detail_rejects_invalid_cve_without_network() {
+        let error = cve_live_detail("bad/cve").unwrap_err();
+        assert!(error.to_string().contains("invalid CVE identifier"));
+    }
+
+    /// Local findings are displayed as labeled text with the published fix.
+    #[test]
+    fn local_detail_is_readable_and_includes_fix() {
+        let finding = json!({
+            "cve": "CVE-2026-0001",
+            "package": "openssl",
+            "installed_version": "3.0.0",
+            "severity": "critical",
+            "fix": {"status": "available", "fixed_version": "3.0.1"}
+        });
+        let detail = format_local_finding(&finding);
+        assert!(detail.contains("Package: openssl"));
+        assert!(detail.contains("Installed version: 3.0.0"));
+        assert!(detail.contains("Fix: available; fixed version: 3.0.1"));
+        assert!(!detail.contains("\"fix\""));
+    }
+
+    /// NVD records are summarized without exposing raw JSON to the UI.
+    #[test]
+    fn nvd_detail_is_readable_text() {
+        let record = json!({
+            "vulnerabilities": [{
+                "cve": {
+                    "descriptions": [{"lang": "en", "value": "Example description"}],
+                    "metrics": {
+                        "cvssMetricV31": [{
+                            "cvssData": {"baseScore": 6.8, "baseSeverity": "MEDIUM"}
+                        }]
+                    },
+                    "references": [{"url": "https://example.invalid/reference"}]
+                }
+            }]
+        });
+        let detail = format_nvd_record(&record);
+        assert!(detail.contains("Description: Example description"));
+        assert!(detail.contains("CVSS: 6.8 (MEDIUM)"));
+        assert!(detail.contains("- https://example.invalid"));
+        assert!(!detail.contains("\"descriptions\""));
+    }
+
+    /// Non-HTTPS lookup URLs are rejected before any network access.
+    #[test]
+    fn fetch_json_rejects_non_https() {
+        let error = fetch_json("http://example.invalid").unwrap_err();
+        assert!(error.to_string().contains("must use HTTPS"));
+    }
+}
