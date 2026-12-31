@@ -7,6 +7,7 @@ description: Use when running NanoSwarm tests, linting, Omarchy validation, pack
 
 - All Makefile stages are defined in the Rust Dagger SDK pipeline at `rust/dagger-pipeline` and invoked through `dagger run`; do not call stage commands directly in the Makefile.
 - QML runtime actions must invoke the installed Rust CLI directly; Make targets are for development and test validation only.
+- QML and hook Rust application runtime actions invoke the installed pinned `nanoswarm` CLI directly; the Rust application invokes its Omarchy fallback CLI directly; runtime fallback CLI calls are direct. Make/Dagger is only for Rust tests, linting, CI, packaging, installation, and plugin validation. Containerized Dagger stages use digest-pinned Wolfi-based Chainguard images with pinned CLIs; host-only validation and integration tests remain direct and never execute the `nanoswarm` application through Make/Dagger.
 - Run `make dagger-version-check` before stages to verify the Dagger CLI and pinned SDK versions.
 - Run `make test` and `make lint` before packaging.
 - Run `make omarchy-plugin-validation` to validate the manifest and render the plugin preview.

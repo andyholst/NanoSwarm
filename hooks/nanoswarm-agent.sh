@@ -14,4 +14,4 @@ fi
 
 prompt="Analyze the user-selected NanoSwarm target: ${target}. Inspect it read-only, identify CVE vulnerabilities or hardening gaps, and produce a Critical/High/Medium/Low report with evidence and remediation. Do not file or modify maintainer issues without explicit user confirmation."
 
-omarchy agent prompt "$prompt"
+nanoswarm agent-prompt "$prompt"

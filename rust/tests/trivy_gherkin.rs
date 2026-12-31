@@ -8,7 +8,6 @@ use std::{
 
 use cucumber::{World as _, given, then, when};
 
-const OLDER_ARCH_IMAGE: &str = "docker.io/library/archlinux@sha256:823e937464d1528b306a8e1137ef406b9c56e5fee43c7a19e93684d554af74e1";
 const MADE_UP_REPORT: &str = r#"[{"Target":"older/arch:latest","Vulnerabilities":[{"VulnerabilityID":"CVE-2026-0002","Severity":"LOW","PkgName":"zlib"},{"VulnerabilityID":"CVE-2026-0001","Severity":"CRITICAL","PkgName":"openssl","FixedVersion":"3.0.1"}]}]"#;
 
 #[derive(Debug, Default, cucumber::World)]
@@ -101,8 +100,8 @@ fn findings_are_printed_in_severity_order(world: &mut TrivyWorld) {
     );
 }
 
-#[given("the scan-image stage")]
-fn given_scan_image_stage(world: &mut TrivyWorld) {
+#[given("the Dagger validation pipeline")]
+fn given_dagger_validation_pipeline(world: &mut TrivyWorld) {
     set_repo_root(world);
 }
 
@@ -113,30 +112,30 @@ fn read_pipeline_and_makefile(world: &mut TrivyWorld) {
     world.makefile = fs::read_to_string(world.repo_root.join("Makefile")).expect("read Makefile");
 }
 
-#[then(
-    "Docker save is read-only, Trivy runs in a digest-pinned Wolfi image, `IMAGE=local` scans downloaded Docker image IDs, and Rust tests cover Trivy exec arguments and JSON report writing"
-)]
-fn scanner_is_read_only_and_pinned(world: &mut TrivyWorld) {
-    assert!(world.pipeline.contains("\"docker\""));
-    assert!(world.pipeline.contains("\"save\""));
-    assert!(world.pipeline.contains("WOLFI_IMAGE"));
-    assert!(world.pipeline.contains("@sha256:"));
-    assert!(world.pipeline.contains("/input/.trivy/trivy"));
-    assert!(world.pipeline.contains("fn trivy_exec(image_tarball"));
-    assert!(world.pipeline.contains("local_image_ids()"));
-    assert!(world.pipeline.contains("write-local-image-report"));
-    assert!(
-        world
-            .pipeline
-            .contains("parse_local_image_ids_deduplicates_tags")
-    );
-    assert!(world.makefile.contains("scan-local-images:"));
+#[then("application scan stages and Make scan targets are absent while Rust report tests remain")]
+fn scanner_is_validation_only(world: &mut TrivyWorld) {
+    for stage in [
+        "scan-image",
+        "scan-local-images",
+        "scan-arch-packages",
+        "scan-omarchy-packages",
+    ] {
+        assert!(
+            !world.pipeline.contains(stage),
+            "Dagger stage remains: {stage}"
+        );
+        assert!(
+            !world.makefile.contains(&format!("{stage}:")),
+            "Make target remains: {stage}"
+        );
+    }
+    assert!(!world.pipeline.contains("fn trivy_exec(image_tarball"));
+    assert!(!world.pipeline.contains("\"nanoswarm\".into()"));
     assert!(
         world
             .pipeline
             .contains("run_host_checks_command_exit_status")
     );
-    assert!(world.makefile.contains("scan-image:"));
     let scanner = fs::read_to_string(world.repo_root.join("rust/src/scanner.rs"))
         .expect("read scanner source");
     assert!(scanner.contains("fn parses_trivy_results_object"));
@@ -169,8 +168,8 @@ fn report_directory_is_outside_plugin_watch(world: &mut TrivyWorld) {
     );
 }
 
-#[given("an older digest-pinned Arch image")]
-fn given_older_arch_image(world: &mut TrivyWorld) {
+#[given("the direct installed NanoSwarm CLI")]
+fn given_direct_installed_cli(world: &mut TrivyWorld) {
     set_repo_root(world);
 }
 
@@ -179,15 +178,15 @@ fn read_readme(world: &mut TrivyWorld) {
     world.readme = fs::read_to_string(world.repo_root.join("README.md")).expect("read README");
 }
 
-#[then("the older Arch image and user data report path are documented")]
-fn older_arch_image_is_documented(world: &mut TrivyWorld) {
-    assert!(world.readme.contains(OLDER_ARCH_IMAGE));
+#[then("the direct scan command and user data report path are documented")]
+fn direct_cli_is_documented(world: &mut TrivyWorld) {
+    assert!(world.readme.contains("nanoswarm scan-local-images"));
     assert!(
         world
             .readme
             .contains(".local/share/nanoswarm/reports/report.json")
     );
-    assert!(world.readme.contains("scan-local-images"));
+    assert!(world.readme.contains("Make and Dagger run only tests"));
 }
 
 #[given("the mounted NanoSwarm reports folder")]

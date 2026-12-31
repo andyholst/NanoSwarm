@@ -27,6 +27,11 @@ NanoSwarm is an Omarchy 4.5/4.6+ shell plugin with a Rust backend. Use `skills/o
 - A hook may invoke the Omarchy default agent only when the hook is explicitly run; never start an agent automatically.
 - Never file maintainer issues automatically or publicly without per-report user confirmation.
 
+## Runtime boundaries
+
+- The Rust application itself must never run through Make or the Dagger engine. QML and hook Rust application runtime actions invoke the installed pinned `nanoswarm` CLI directly; the Rust application invokes its Omarchy fallback CLI directly; runtime fallback CLI calls are direct.
+- Make/Dagger is only for Rust tests, linting, CI, packaging, installation, and plugin validation. Containerized Dagger stages use digest-pinned Wolfi-based Chainguard images with pinned CLIs; host-only validation and integration tests remain direct and never execute the `nanoswarm` application through Make/Dagger. Existing Make scan targets that invoke the Rust application through Dagger are noncompliant and must be removed or refactored under #25.
+
 ## Validation before commit or PR
 
 For every PR, run the complete suite rather than only the tests touched by the change:
@@ -67,7 +72,7 @@ make hook-check
 - Follow clean design patterns, reuse common functions and generics, use snake_case for functions/models, lowercase hyphenated package names, and dedicated test-target names.
 - Keep every `.rs` file at most 1000 lines; split modules when needed.
 - Pin every direct Rust dependency with an exact `=version` in `Cargo.toml` and commit `Cargo.lock`; pin all Dagger engine images by `sha256` digest.
-- Every Dagger engine stage runs in a digest-pinned Chainguard Wolfi image with pinned CLIs.
+- Containerized Dagger stages use digest-pinned Wolfi-based Chainguard images with pinned CLIs; host-only validation and integration tests remain direct and never execute the `nanoswarm` application through Make/Dagger.
 - `hooks/rust-pin-check.sh` enforces exact pins and runs from `hooks/pr-preflight.sh`.
 - `hooks/rust-style-check.sh` enforces the line limit and module documentation and runs from `hooks/pr-preflight.sh`.
 
