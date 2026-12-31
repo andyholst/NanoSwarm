@@ -1,4 +1,6 @@
 //! NanoSwarm Rust vulnerability-triage CLI and unit tests.
+//!
+//! Parses `name|severity` input, sorts findings, and provides a TNG-style stardate.
 
 mod local_scan;
 mod packages;
@@ -22,6 +24,7 @@ pub(crate) enum Severity {
 }
 
 impl Severity {
+    /// Parses case-insensitive severity names.
     pub(crate) fn parse(value: &str) -> Option<Self> {
         match value.to_ascii_lowercase().as_str() {
             "critical" => Some(Self::Critical),
@@ -44,12 +47,33 @@ impl Severity {
     }
 }
 
+/// A single vulnerability finding.
 #[derive(Debug, Eq, PartialEq)]
 struct Vulnerability {
     name: String,
     severity: Severity,
 }
 
+/// Parses one `name|severity` line.
+fn parse_line(line: &str, index: usize) -> Result<Vulnerability, String> {
+    let mut parts = line.split('|');
+    let name = parts.next().unwrap_or_default().trim();
+    let severity_text = parts.next().unwrap_or_default().trim();
+
+    if name.is_empty() || severity_text.is_empty() || parts.next().is_some() {
+        return Err(format!("line {} must use name|severity", index + 1));
+    }
+
+    let severity = Severity::parse(severity_text)
+        .ok_or_else(|| format!("line {} has invalid severity '{severity_text}'", index + 1))?;
+
+    Ok(Vulnerability {
+        name: name.to_string(),
+        severity,
+    })
+}
+
+/// Parses all non-empty input lines.
 fn parse_input(input: &str) -> Result<Vec<Vulnerability>, String> {
     let mut vulnerabilities = Vec::new();
 
@@ -58,29 +82,15 @@ fn parse_input(input: &str) -> Result<Vec<Vulnerability>, String> {
         if line.is_empty() {
             continue;
         }
-
-        let mut parts = line.split('|');
-        let name = parts.next().unwrap_or_default().trim();
-        let severity_text = parts.next().unwrap_or_default().trim();
-
-        if name.is_empty() || severity_text.is_empty() || parts.next().is_some() {
-            return Err(format!("line {} must use name|severity", index + 1));
-        }
-
-        let severity = Severity::parse(severity_text)
-            .ok_or_else(|| format!("line {} has invalid severity '{severity_text}'", index + 1))?;
-
-        vulnerabilities.push(Vulnerability {
-            name: name.to_string(),
-            severity,
-        });
+        vulnerabilities.push(parse_line(line, index)?);
     }
 
     Ok(vulnerabilities)
 }
 
+/// Sorts vulnerabilities by severity and then name.
 fn triage(mut vulnerabilities: Vec<Vulnerability>) -> Vec<Vulnerability> {
-    vulnerabilities.sort_by(|a, b| {
+    vulnerabilities.sort_unstable_by(|a, b| {
         a.severity
             .cmp(&b.severity)
             .then_with(|| a.name.cmp(&b.name))
@@ -358,7 +368,9 @@ async fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::{civil_from_days, days_from_civil, parse_input, stardate_from_unix, triage};
+    use super::{
+        Severity, civil_from_days, days_from_civil, parse_input, stardate_from_unix, triage,
+    };
 
     fn unix_from_civil(year: i64, month: u32, day: u32, seconds_of_day: i64) -> i64 {
         days_from_civil(year, month, day) * 86_400 + seconds_of_day
@@ -389,6 +401,24 @@ mod tests {
     fn ignores_blank_lines() {
         let vulnerabilities = parse_input("\n  \nname|low\n").unwrap();
         assert_eq!(vulnerabilities.len(), 1);
+    }
+
+    #[test]
+    fn accepts_case_insensitive_severity() {
+        let vulnerabilities = parse_input("package|HIGH\n").unwrap();
+        assert_eq!(vulnerabilities[0].severity, Severity::High);
+    }
+
+    #[test]
+    fn benchmark_parse_input() {
+        let input = (0..1000)
+            .map(|index| format!("package-{index}|high\n"))
+            .collect::<String>();
+        let start = std::time::Instant::now();
+        let vulnerabilities = parse_input(&input).unwrap();
+        let elapsed = start.elapsed();
+        assert_eq!(vulnerabilities.len(), 1000);
+        println!("parsed 1000 lines in {elapsed:?}");
     }
 
     #[test]

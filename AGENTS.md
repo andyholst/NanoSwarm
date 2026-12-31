@@ -69,3 +69,9 @@ make hook-check
 - Every Dagger engine stage runs in a digest-pinned Chainguard Wolfi image with pinned CLIs.
 - `hooks/rust-pin-check.sh` enforces exact pins and runs from `hooks/pr-preflight.sh`.
 - `hooks/rust-style-check.sh` enforces the line limit and module documentation and runs from `hooks/pr-preflight.sh`.
+
+## Rust refactoring standards
+
+- Document Rust code and tests; reuse common helpers and generics.
+- Benchmark performance changes before and after refactoring.
+- Never run GitHub Actions runners or workflows at any time.

@@ -44,6 +44,14 @@ fn cli_sorts_vulnerabilities() {
 }
 
 #[test]
+fn cli_accepts_uppercase_severity() {
+    let output = run_with_input("package|HIGH\n");
+    assert!(output.status.success());
+    let text = String::from_utf8(output.stdout).expect("utf8 stdout");
+    assert_eq!(text, "high|package\n");
+}
+
+#[test]
 fn cli_rejects_invalid_input() {
     let output = run_with_input("missing-separator\n");
     assert!(!output.status.success());
