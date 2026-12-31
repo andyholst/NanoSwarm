@@ -16,6 +16,7 @@ const GHERKIN_TESTS: &[&str] = &[
     "worktree_cleanup_gherkin",
     "runtime_boundary_gherkin",
     "dependency_pins_gherkin",
+    "package_inventory_gherkin",
     "plugin_security_gherkin",
     "validation_workflow_gherkin",
 ];

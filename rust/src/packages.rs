@@ -434,8 +434,8 @@ pub fn write_arch_report(tracker_path: &str, output_path: &str) -> Result<()> {
         .map_err(|error| eyre!("read Arch tracker {tracker_path}: {error}"))?;
     let advisories = parse_arch_tracker(&tracker)?;
     let packages = enumerate_arch_packages()?;
-    let (findings, _) = scan_packages(&packages, &advisories);
-    let report = normalized_package_report("arch", &findings, &[]);
+    let (findings, uncovered) = scan_packages(&packages, &advisories);
+    let report = normalized_package_report("arch", &findings, &uncovered);
     let pretty = serde_json::to_string_pretty(&report)
         .map_err(|error| eyre!("serialize Arch report: {error}"))?;
     fs::write(output_path, pretty).map_err(|error| eyre!("write {output_path}: {error}"))
