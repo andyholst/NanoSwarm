@@ -10,6 +10,7 @@ use std::{collections::BTreeMap, fs, path::Path, process::Command};
 use tokio::{fs::File, io::AsyncWriteExt};
 
 const DAGGER_ENGINE_PREFIX: &str = "registry.dagger.io/engine:";
+const TRIVY_CLI_SHA256: &str = "ced1c210b96d6c27142c6d08b2abcd5a818cc3248c9d98deb23e8f93ed39ac37";
 
 /// Returns whether any repository tag identifies Dagger's own engine image.
 fn is_dagger_engine_image(repo_tags: &[String]) -> bool {
@@ -46,6 +47,18 @@ pub(crate) fn run_command(program: &str, args: &[String]) -> Result<(), String> 
         let stderr = String::from_utf8_lossy(&output.stderr);
         let bounded: String = stderr.trim().chars().take(2000).collect();
         return Err(format!("{program} failed: {bounded}"));
+    }
+    Ok(())
+}
+
+/// Verifies that the Trivy CLI matches its immutable digest pin.
+pub(crate) fn verify_trivy_cli(path: &Path) -> Result<(), String> {
+    let actual = crate::pins::sha256_file(path)?;
+    if actual != TRIVY_CLI_SHA256 {
+        return Err(format!(
+            "Trivy CLI digest mismatch at {}: expected {TRIVY_CLI_SHA256}, got {actual}",
+            path.display()
+        ));
     }
     Ok(())
 }
@@ -102,6 +115,7 @@ pub async fn scan_local_images(report_dir: &str) -> Result<(), String> {
     if !trivy.is_file() {
         return Err(format!("Trivy CLI not found at {}", trivy.display()));
     }
+    verify_trivy_cli(&trivy)?;
     let docker = Docker::connect_with_local_defaults()
         .map_err(|error| format!("connect to Docker API: {error}"))?;
     let images_to_scan = local_images(&docker).await?;

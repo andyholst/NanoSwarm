@@ -3,11 +3,16 @@
 use eyre::{Result, eyre};
 use serde_json::{Value, json};
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
 use std::fs;
+use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
 const MAX_JSON_BYTES: usize = 2 * 1024 * 1024;
+const OMARCHY_AGENT_CLI: &str = "/usr/share/omarchy/bin/omarchy";
+const OMARCHY_AGENT_SHA256: &str =
+    "40b9a78de09c1d9769fff5c29d9218a72c7cbf92e8ad1143aac611d6c1dd0d3d";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Package {
@@ -208,65 +213,142 @@ pub fn scan_packages(
     (findings, uncovered)
 }
 
-pub fn enumerate_arch_packages() -> Result<Vec<Package>> {
-    let output = Command::new("pacman").arg("-Q").output()?;
-    if !output.status.success() {
-        return Err(eyre!(
-            "pacman -Q failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        ));
-    }
-    let text = String::from_utf8(output.stdout)
-        .map_err(|error| eyre!("pacman output was not UTF-8: {error}"))?;
-    let mut packages = Vec::new();
+/// Parses the name and version fields from a pacman `desc` file.
+fn parse_pacman_desc(text: &str) -> Option<(String, String)> {
+    let mut section = "";
+    let mut name = None;
+    let mut version = None;
     for line in text.lines() {
-        let mut fields = line.split_whitespace();
-        if let (Some(name), Some(version)) = (fields.next(), fields.next()) {
+        let line = line.trim();
+        if line.starts_with('%') && line.ends_with('%') {
+            section = line;
+            continue;
+        }
+        if line.is_empty() {
+            continue;
+        }
+        if section == "%NAME%" && name.is_none() {
+            name = Some(line.to_string());
+        }
+        if section == "%VERSION%" && version.is_none() {
+            version = Some(line.to_string());
+        }
+        if name.is_some() && version.is_some() {
+            break;
+        }
+    }
+    Some((name?, version?))
+}
+
+/// Enumerates Arch packages directly from the pacman local database.
+pub fn enumerate_arch_packages() -> Result<Vec<Package>> {
+    let root = Path::new("/var/lib/pacman/local");
+    let entries = fs::read_dir(root)
+        .map_err(|error| eyre!("read Arch package database {}: {error}", root.display()))?;
+    let mut packages = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|error| eyre!("read Arch package entry: {error}"))?;
+        let desc = entry.path().join("desc");
+        if !desc.is_file() {
+            continue;
+        }
+        let text =
+            fs::read_to_string(&desc).map_err(|error| eyre!("read {}: {error}", desc.display()))?;
+        if let Some((name, version)) = parse_pacman_desc(&text) {
             packages.push(Package {
-                name: name.to_string(),
-                version: version.to_string(),
+                name,
+                version,
                 source: "arch".into(),
             });
         }
     }
+    packages.sort_by(|left, right| {
+        left.name
+            .cmp(&right.name)
+            .then_with(|| left.version.cmp(&right.version))
+    });
     Ok(packages)
 }
 
-pub fn enumerate_omarchy_packages() -> Result<Vec<Package>> {
-    let output = Command::new("omarchy")
-        .args(["plugin", "list", "--json"])
-        .output()?;
-    if !output.status.success() {
-        return Err(eyre!(
-            "omarchy plugin list --json failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        ));
+/// Recursively reads plugin manifests without invoking the Omarchy CLI.
+fn collect_plugin_packages(
+    root: &Path,
+    packages: &mut Vec<Package>,
+    seen: &mut BTreeSet<String>,
+) -> Result<()> {
+    if !root.is_dir() {
+        return Ok(());
     }
-    let value: Value = serde_json::from_slice(&output.stdout)
-        .map_err(|error| eyre!("invalid omarchy plugin JSON: {error}"))?;
-    let entries = value
-        .as_array()
-        .ok_or_else(|| eyre!("omarchy plugin JSON must be an array"))?;
-    let home = std::env::var("HOME").map_err(|error| eyre!("HOME is not set: {error}"))?;
-    let mut packages = Vec::new();
-    for entry in entries {
-        let id = entry["id"].as_str().unwrap_or_default();
-        if id.is_empty() {
+    for entry in fs::read_dir(root)
+        .map_err(|error| eyre!("read plugin directory {}: {error}", root.display()))?
+    {
+        let entry = entry.map_err(|error| eyre!("read plugin entry: {error}"))?;
+        let file_type = entry
+            .file_type()
+            .map_err(|error| eyre!("inspect plugin entry: {error}"))?;
+        let path = entry.path();
+        if file_type.is_dir() {
+            collect_plugin_packages(&path, packages, seen)?;
             continue;
         }
-        let manifest_path = format!("{home}/.config/omarchy/plugins/{id}/manifest.json");
-        let version = fs::read_to_string(manifest_path)
-            .ok()
-            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-            .and_then(|manifest| manifest["version"].as_str().map(str::to_string))
-            .unwrap_or_else(|| "unknown".into());
+        if !file_type.is_file() {
+            continue;
+        }
+        let file_name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default();
+        if file_name != "manifest.json" && !file_name.ends_with(".manifest.json") {
+            continue;
+        }
+        let text =
+            fs::read_to_string(&path).map_err(|error| eyre!("read {}: {error}", path.display()))?;
+        let manifest: Value = serde_json::from_str(&text)
+            .map_err(|error| eyre!("parse {}: {error}", path.display()))?;
+        let id = manifest["id"].as_str().unwrap_or_default();
+        if id.is_empty() || !seen.insert(id.to_string()) {
+            continue;
+        }
+        let version = manifest["version"].as_str().unwrap_or("unknown");
         packages.push(Package {
             name: id.to_string(),
-            version,
+            version: version.to_string(),
             source: "omarchy".into(),
         });
     }
+    Ok(())
+}
+
+/// Enumerates user and first-party Omarchy plugins from their manifests.
+pub fn enumerate_omarchy_packages() -> Result<Vec<Package>> {
+    let home = std::env::var("HOME").map_err(|error| eyre!("HOME is not set: {error}"))?;
+    let mut packages = Vec::new();
+    let mut seen = BTreeSet::new();
+    collect_plugin_packages(
+        &Path::new(&home).join(".config/omarchy/plugins"),
+        &mut packages,
+        &mut seen,
+    )?;
+    collect_plugin_packages(
+        Path::new("/usr/share/omarchy/shell/plugins"),
+        &mut packages,
+        &mut seen,
+    )?;
+    packages.sort_by(|left, right| left.name.cmp(&right.name));
     Ok(packages)
+}
+
+/// Verifies that the Omarchy agent CLI matches its immutable digest pin.
+pub(crate) fn verify_omarchy_agent_cli() -> Result<()> {
+    let path = Path::new(OMARCHY_AGENT_CLI);
+    let actual = crate::pins::sha256_file(path).map_err(|error| eyre!("{error}"))?;
+    if actual != OMARCHY_AGENT_SHA256 {
+        return Err(eyre!(
+            "Omarchy agent CLI digest mismatch at {}: expected {OMARCHY_AGENT_SHA256}, got {actual}",
+            path.display()
+        ));
+    }
+    Ok(())
 }
 
 /// Returns whether an agent prompt is safe to pass as one CLI argument.
@@ -278,12 +360,13 @@ fn valid_agent_prompt(prompt: &str) -> bool {
         && !prompt.contains('\r')
 }
 
-/// Invokes the installed Omarchy agent directly as a runtime fallback CLI.
+/// Invokes the digest-pinned Omarchy agent CLI directly as a runtime fallback.
 pub fn agent_prompt(prompt: &str) -> Result<()> {
     if !valid_agent_prompt(prompt) {
         return Err(eyre!("invalid agent prompt"));
     }
-    let status = Command::new("omarchy")
+    verify_omarchy_agent_cli()?;
+    let status = Command::new(OMARCHY_AGENT_CLI)
         .args(["agent", "prompt", prompt])
         .status()?;
     if !status.success() {
@@ -727,5 +810,35 @@ mod tests {
         assert!(!valid_agent_prompt(""));
         assert!(!valid_agent_prompt("-option"));
         assert!(!valid_agent_prompt("bad\nprompt"));
+    }
+
+    /// Parses pacman metadata without invoking the pacman CLI.
+    #[test]
+    fn parses_pacman_desc_fields() {
+        let desc = "%NAME%\nexample\n\n%VERSION%\n1.2-1\n\n%DESC%\nExample package\n";
+        assert_eq!(
+            parse_pacman_desc(desc),
+            Some(("example".to_string(), "1.2-1".to_string()))
+        );
+    }
+
+    /// Reads plugin manifests directly and deduplicates plugin IDs.
+    #[test]
+    fn reads_plugin_manifests_directly() {
+        let dir = std::env::temp_dir().join(format!("nanoswarm-plugins-{}", std::process::id()));
+        let plugin = dir.join("example");
+        fs::create_dir_all(&plugin).unwrap();
+        fs::write(
+            plugin.join("manifest.json"),
+            r#"{"id":"example.plugin","name":"Example","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        let mut packages = Vec::new();
+        let mut seen = BTreeSet::new();
+        collect_plugin_packages(&dir, &mut packages, &mut seen).unwrap();
+        assert_eq!(packages.len(), 1);
+        assert_eq!(packages[0].name, "example.plugin");
+        assert_eq!(packages[0].version, "1.0.0");
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

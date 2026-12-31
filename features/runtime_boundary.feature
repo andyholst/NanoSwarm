@@ -34,10 +34,10 @@ Feature: NanoSwarm application runtime boundary acceptance criteria
     Then the installed CLI boundary is documented and development commands no longer use Make scan targets
 
   @serial
-  Scenario: Fallback CLIs run directly outside Make and Dagger
+  Scenario: Metadata parsing and pinned fallback CLIs run directly outside Make and Dagger
     Given the Rust fallback CLI implementation
     When packages.rs, local_scan.rs, and the Dagger pipeline are read
-    Then pacman, omarchy plugin list, and pinned Trivy run directly; runtime_fallback_cli is not a Make or Dagger stage
+    Then Arch and Omarchy metadata are parsed in Rust; pinned Omarchy and Trivy CLIs run directly; runtime_fallback_cli is not a Make or Dagger stage
 
   @serial
   Scenario: Validation images are pinned without a second Quickshell process
