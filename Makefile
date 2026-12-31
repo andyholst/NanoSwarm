@@ -10,7 +10,7 @@ INSTALL_ROOT ?= $(CURDIR)/.install
 REPORT_DIR ?= $(HOME)/.local/share/nanoswarm/reports
 IMAGE ?= docker.io/library/archlinux@sha256:823e937464d1528b306a8e1137ef406b9c56e5fee43c7a19e93684d554af74e1
 
-.PHONY: dagger-version-check test lint omarchy-plugin-validation plugin-test package install plugin-reinstall hook-check hook-install clean scan scan-image scan-local-images scan-arch-packages scan-omarchy-packages pr-preflight
+.PHONY: dagger-version-check test lint omarchy-plugin-validation plugin-test package install plugin-reinstall hook-check hook-install clean scan scan-image scan-local-images scan-arch-packages scan-omarchy-packages pr-preflight pr-acceptance-check
 
 dagger-version-check:
 	@version="$$($(DAGGER) version)"; \
@@ -75,3 +75,12 @@ pr-preflight:
 	$(MAKE) INSTALL_ROOT="$(INSTALL_ROOT)" dagger-version-check test lint omarchy-plugin-validation package install plugin-test hook-check
 	git fetch origin main
 	git diff --check origin/main
+
+# After committing, supply PR_BODY, ISSUE_BODY, OPENSPEC_TASKS, and PR_TITLE.
+pr-acceptance-check:
+	@test -n "$(PR_BODY)" || { printf 'PR_BODY is required\n' >&2; exit 1; }
+	@test -n "$(ISSUE_BODY)" || { printf 'ISSUE_BODY is required\n' >&2; exit 1; }
+	@test -n "$(OPENSPEC_TASKS)" || { printf 'OPENSPEC_TASKS is required\n' >&2; exit 1; }
+	@test -n "$(PR_TITLE)" || { printf 'PR_TITLE is required\n' >&2; exit 1; }
+	COMMIT_MESSAGE="$$(git log -1 --format=%B)" hooks/pr-acceptance-check.sh "$(PR_BODY)" "$(ISSUE_BODY)" "$(OPENSPEC_TASKS)"
+	hooks/pr-close-check.sh "$(PR_TITLE)" "$(PR_BODY)"
