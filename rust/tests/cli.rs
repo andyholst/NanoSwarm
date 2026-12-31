@@ -1,8 +1,12 @@
+//! CLI integration tests for the nanoswarm binary.
+
 use std::{
+    fs,
     io::Write,
     process::{Command, Output, Stdio},
 };
 
+/// Runs the nanoswarm binary with the supplied input.
 fn run_with_input(input: &str) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_nanoswarm"))
         .stdin(Stdio::piped())
@@ -45,4 +49,26 @@ fn cli_rejects_invalid_input() {
     assert!(!output.status.success());
     let error = String::from_utf8(output.stderr).expect("utf8 stderr");
     assert!(error.contains("must use name|severity"));
+}
+
+#[test]
+fn cli_parses_and_sorts_made_up_image_report() {
+    let path = std::env::temp_dir().join(format!("nanoswarm-trivy-{}.json", std::process::id()));
+    fs::write(
+        &path,
+        r#"[{"Target":"older/arch:latest","Vulnerabilities":[{"VulnerabilityID":"CVE-2026-0002","Severity":"LOW","PkgName":"zlib"},{"VulnerabilityID":"CVE-2026-0001","Severity":"CRITICAL","PkgName":"openssl","FixedVersion":"3.0.1"}]}]"#,
+    )
+    .expect("write made-up Trivy report");
+    let output = Command::new(env!("CARGO_BIN_EXE_nanoswarm"))
+        .args(["parse-image-report"])
+        .arg(&path)
+        .output()
+        .expect("run parse-image-report");
+    let _ = fs::remove_file(&path);
+    assert!(output.status.success());
+    let text = String::from_utf8(output.stdout).expect("utf8 stdout");
+    assert_eq!(
+        text,
+        "older/arch:latest|openssl|CVE-2026-0001|critical|3.0.1\nolder/arch:latest|zlib|CVE-2026-0002|low|\n"
+    );
 }

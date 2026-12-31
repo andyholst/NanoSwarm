@@ -1,3 +1,5 @@
+//! Cucumber Gherkin scenarios for NanoSwarm PR #6 acceptance criteria.
+
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -6,6 +8,7 @@ use std::{
 
 use cucumber::{World as _, given, then, when};
 
+/// Shared state for NanoSwarm Cucumber scenarios.
 #[derive(Debug, Default, cucumber::World)]
 struct NanoSwarmWorld {
     repo_root: PathBuf,

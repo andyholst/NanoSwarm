@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
@@ -32,6 +33,14 @@ Panel {
 
   property int selectedIndex: 0
   property string currentStardate: "--------"
+  property string currentImageReport: "No Docker image CVE report found."
+  property var currentImageReportLines: []
+  property string selectedImageReportLine: ""
+  property string selectedImageReportCve: ""
+  property int selectedImageReportIndex: -1
+  property string currentImageReportDetail: ""
+  property string imageReportError: ""
+  property bool cveReportsGenerating: false
   readonly property var sections: [
     "Omarchy packages",
     "Arch packages",
@@ -71,7 +80,74 @@ Panel {
     root.selectedIndex = Math.max(0, Math.min(root.sections.length - 1, root.selectedIndex + delta))
   }
 
-  Component.onCompleted: panel.ensureContent()
+  function reportDirectory() {
+    return String(Qt.resolvedUrl("../../../../.local/share/nanoswarm/reports")).replace("file://", "")
+  }
+
+  function imageReportPath() {
+    return root.reportDirectory() + "/docker-cve-report.json"
+  }
+
+  function severityColor(line) {
+    var fields = line.split("|")
+    var severity = fields.length > 2 ? fields[2].toLowerCase() : ""
+    if (severity === "critical") return "#ff4d4d"
+    if (severity === "high") return "#ff9f43"
+    if (severity === "medium") return "#f0c674"
+    if (severity === "low") return "#8ef0c0"
+    return root.contentForeground
+  }
+
+  function agentPromptForCve(line) {
+    return "Use your agent skills to remediate this NanoSwarm CVE: " + line + ". Read " + root.imageReportPath() + " for full JSON details. Apply the appropriate patch if available; if no fix is published, report that. Do not modify unrelated files."
+  }
+
+  function runAgentForCve(line) {
+    agentProcess.command = ["omarchy", "agent", "prompt", root.agentPromptForCve(line)]
+    agentProcess.running = false
+    root.close()
+    agentProcess.running = true
+  }
+
+  function showImageReportDetail(line) {
+    root.selectedImageReportLine = line
+    root.selectedImageReportCve = line.split("|")[0]
+    root.selectedImageReportIndex = root.currentImageReportLines.indexOf(line)
+    root.currentImageReportDetail = "Loading local and NVD CVE details\n" + line
+    root.imageReportError = ""
+    imageDetailProcess.running = false
+    imageDetailProcess.running = true
+  }
+
+  function closeImageReportDetail() {
+    root.selectedImageReportLine = ""
+    root.selectedImageReportCve = ""
+    root.selectedImageReportIndex = -1
+    root.currentImageReportDetail = ""
+  }
+
+  function refreshImageReport() {
+    imageReportProcess.running = false
+    imageReportProcess.running = true
+  }
+
+  function generateCveReports() {
+    if (root.cveReportsGenerating) return
+    root.cveReportsGenerating = true
+    root.imageReportError = ""
+    root.currentImageReport = "Generating CVE reports..."
+    cveReportGenerationProcess.running = false
+    cveReportGenerationProcess.running = true
+  }
+
+  onSelectedIndexChanged: function() {
+    if (root.sections[root.selectedIndex] === "Docker images") root.refreshImageReport()
+  }
+
+  Component.onCompleted: {
+    panel.ensureContent()
+    if (root.sections[root.selectedIndex] === "Docker images") root.refreshImageReport()
+  }
 
   KeyboardPanel {
     id: panel
@@ -260,10 +336,99 @@ Panel {
               font.pixelSize: 20
             }
 
+            Rectangle {
+              anchors.right: parent.right
+              anchors.top: parent.top
+              anchors.rightMargin: Style.space(16)
+              anchors.topMargin: Style.space(16)
+              width: Style.space(220)
+              height: Style.space(36)
+              radius: Style.space(12)
+              color: root.cveReportsGenerating ? root.lcarsAmber : root.lcarsBlue
+              visible: root.sections[root.selectedIndex] === "Docker images"
+
+              Text {
+                anchors.centerIn: parent
+                text: root.cveReportsGenerating ? "Generating..." : "Generate CVE reports"
+                textFormat: Text.PlainText
+                color: "#050810"
+                font.family: "monospace"
+                font.pixelSize: Style.font.body
+              }
+
+              MouseArea {
+                anchors.fill: parent
+                onClicked: root.generateCveReports()
+              }
+            }
+
+            ListView {
+              id: dockerReportList
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.top: parent.top
+              anchors.bottom: parent.bottom
+              anchors.leftMargin: Style.space(16)
+              anchors.rightMargin: Style.space(16)
+              anchors.topMargin: Style.space(56)
+              anchors.bottomMargin: Style.space(12)
+              visible: root.sections[root.selectedIndex] === "Docker images"
+              clip: true
+              model: root.currentImageReportLines
+              delegate: Item {
+                required property string modelData
+                width: dockerReportList.width
+                height: Style.space(36)
+
+                Row {
+                  anchors.fill: parent
+                  spacing: Style.space(8)
+
+                  Text {
+                    width: dockerReportList.width - Style.space(90)
+                    text: modelData
+                    textFormat: Text.PlainText
+                    color: root.severityColor(modelData)
+                    elide: Text.ElideRight
+                    font.family: "monospace"
+                    font.pixelSize: Style.font.bodySmall
+                    MouseArea {
+                      anchors.fill: parent
+                      onClicked: root.showImageReportDetail(modelData)
+                    }
+                  }
+
+                  Text {
+                    text: "Agent"
+                    textFormat: Text.PlainText
+                    color: root.lcarsBlue
+                    font.family: "monospace"
+                    font.pixelSize: Style.font.body
+                    MouseArea {
+                      anchors.fill: parent
+                      onClicked: root.runAgentForCve(modelData)
+                    }
+                  }
+                }
+              }
+            }
+
             Text {
               x: Style.space(16)
               y: Style.space(56)
+              visible: root.sections[root.selectedIndex] !== "Docker images"
               text: strings.t("panel.detail")
+              textFormat: Text.PlainText
+              color: root.contentForeground
+              font.family: "monospace"
+              font.pixelSize: Style.font.body
+            }
+
+            Text {
+              x: Style.space(16)
+              y: Style.space(56)
+              visible: root.sections[root.selectedIndex] === "Docker images" && root.currentImageReportLines.length === 0
+              text: root.currentImageReport
               textFormat: Text.PlainText
               color: root.contentForeground
               font.family: "monospace"
@@ -271,6 +436,177 @@ Panel {
             }
           }
         }
+      }
+    }
+  }
+
+  OverlayWindow {
+    id: imageReportWindow
+    shown: root.selectedImageReportLine !== ""
+    shownKeyboardFocus: WlrKeyboardFocus.Exclusive
+    WlrLayershell.namespace: "nanoswarm-cve-detail"
+
+    Item {
+      id: imageReportKeyCatcher
+      anchors.fill: parent
+      visible: root.selectedImageReportLine !== ""
+      focus: true
+      Keys.priority: Keys.BeforeItem
+      Keys.onPressed: function(event) {
+        if (event.key === Qt.Key_Escape) {
+          root.closeImageReportDetail()
+          root.close()
+          event.accepted = true
+        }
+      }
+      onVisibleChanged: {
+        if (visible) Qt.callLater(function() { imageReportKeyCatcher.forceActiveFocus() })
+      }
+    }
+
+    Rectangle {
+      anchors.fill: parent
+      color: "#050810"
+      opacity: 0.75
+    }
+
+    MouseArea {
+      anchors.fill: parent
+      onClicked: root.closeImageReportDetail()
+    }
+
+    Rectangle {
+      anchors.fill: parent
+      color: root.consolePanel
+      radius: Style.space(12)
+
+      MouseArea {
+        anchors.fill: parent
+        onClicked: {}
+      }
+
+      Flickable {
+        anchors.fill: parent
+        anchors.margins: Style.space(16)
+        anchors.bottomMargin: Style.space(56)
+        contentWidth: width
+        contentHeight: detailText.implicitHeight
+        clip: true
+
+        Text {
+          id: detailText
+          width: parent.width - 2 * Style.space(16)
+          text: root.currentImageReportDetail || root.selectedImageReportLine
+          textFormat: Text.PlainText
+          color: root.contentForeground
+          font.family: "monospace"
+          font.pixelSize: Style.font.bodySmall
+          wrapMode: Text.WordWrap
+        }
+      }
+
+      Text {
+        anchors.left: parent.left
+        anchors.bottom: parent.bottom
+        anchors.leftMargin: Style.space(16)
+        anchors.bottomMargin: Style.space(16)
+        text: "Agent"
+        textFormat: Text.PlainText
+        color: root.lcarsBlue
+        font.family: "monospace"
+        font.pixelSize: Style.font.body
+        MouseArea {
+          anchors.fill: parent
+          onClicked: root.runAgentForCve(root.selectedImageReportLine)
+        }
+      }
+
+      Text {
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.rightMargin: Style.space(16)
+        anchors.bottomMargin: Style.space(16)
+        text: "Close"
+        textFormat: Text.PlainText
+        color: root.lcarsAmber
+        font.pixelSize: Style.font.body
+        MouseArea {
+          anchors.fill: parent
+          onClicked: root.closeImageReportDetail()
+        }
+      }
+    }
+  }
+
+  Process {
+    id: cveReportGenerationProcess
+    command: ["nanoswarm", "scan-local-images", root.reportDirectory()]
+    stderr: StdioCollector {
+      id: cveGenerationError
+      waitForEnd: true
+      onStreamFinished: {
+        var value = text.trim()
+        root.imageReportError = value.length > 200 ? value.substring(value.length - 200) : value
+      }
+    }
+    onExited: function(exitCode) {
+      root.cveReportsGenerating = false
+      if (exitCode === 0) {
+        root.currentImageReport = "CVE reports generated."
+        root.refreshImageReport()
+      } else {
+        root.currentImageReport = "CVE report generation failed. " + root.imageReportError
+        root.currentImageReportLines = []
+      }
+    }
+  }
+
+  Process {
+    id: imageDetailProcess
+    command: root.selectedImageReportIndex >= 0
+      ? ["nanoswarm", "cve-detail-live", root.imageReportPath(), String(root.selectedImageReportIndex)]
+      : ["nanoswarm", "cve-live", root.selectedImageReportCve]
+    stdout: StdioCollector {
+      id: imageDetailOutput
+      waitForEnd: true
+      onStreamFinished: {
+        var value = text.trim()
+        root.currentImageReportDetail = value || root.selectedImageReportLine
+      }
+    }
+    stderr: StdioCollector {
+      id: imageDetailError
+      waitForEnd: true
+      onStreamFinished: root.imageReportError = text.trim()
+    }
+    onExited: function(exitCode) {
+      if (exitCode !== 0)
+        root.currentImageReportDetail = "CVE detail failed: " + root.imageReportError
+          + "\n" + root.selectedImageReportLine
+    }
+  }
+
+  Process {
+    id: agentProcess
+    command: ["omarchy", "agent", "prompt", "Inspect the selected NanoSwarm CVE."]
+  }
+
+  Process {
+    id: imageReportProcess
+    command: ["nanoswarm", "list-cves", root.imageReportPath()]
+    stdout: StdioCollector {
+      id: imageReportOutput
+      waitForEnd: true
+      onStreamFinished: {
+        var value = text.trim()
+        root.currentImageReport = value || "No CVE findings in Docker image report."
+        root.currentImageReportLines = value ? value.split("\n") : []
+      }
+    }
+    onExited: function(exitCode) {
+      if (exitCode !== 0) {
+        root.currentImageReport = "No Docker image CVE report found."
+        root.currentImageReportLines = []
       }
     }
   }
