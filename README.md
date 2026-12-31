@@ -51,7 +51,7 @@ Scan every downloaded local Docker image with:
 nanoswarm scan-local-images ~/.local/share/nanoswarm/reports
 ```
 
-The command lists and exports images through the pinned `bollard` Docker API and runs the pinned Trivy 0.77.0 CLI from `~/.local/share/nanoswarm/reports/.trivy/trivy`. It writes per-image reports under `images/` and combines them into `docker-cve-report.json`. A missing CLI or Docker daemon produces a clear error.
+The command lists and exports images through the pinned `bollard` Docker API and runs the pinned Trivy 0.77.0 CLI from `~/.local/share/nanoswarm/reports/.trivy/trivy` after SHA-256 digest verification. It writes per-image reports under `images/` and combines them into `docker-cve-report.json`. A missing CLI or Docker daemon produces a clear error.
 
 The Docker images section lists those findings in severity order with severity colors; clicking a finding opens a full-screen top-level detail window with readable package, severity, fix, NVD description, and reference text. The Generate CVE reports button runs `nanoswarm scan-local-images` directly and refreshes the list. Escape closes the detail and panel. Live NVD/OSV lookups use pinned Rust `ureq` with HTTPS-only requests, a 30-second timeout, and a 2 MiB read limit. Each row has an Agent button for remediation.
 
@@ -70,7 +70,7 @@ nanoswarm scan-arch-packages ~/.local/share/nanoswarm/reports/arch-tracker.json 
 nanoswarm scan-omarchy-packages ~/.local/share/nanoswarm/reports/arch-tracker.json ~/.local/share/nanoswarm/reports/omarchy-cve-report.json
 ```
 
-The normalized reports are `docker-cve-report.json`, `arch-cve-report.json`, and `omarchy-cve-report.json`. Package discovery invokes `pacman -Q` and `omarchy plugin list --json` directly; local image scanning invokes the pinned Trivy CLI at `~/.local/share/nanoswarm/reports/.trivy/trivy`. Arch findings use the Arch Security Tracker; Omarchy plugins without a matching advisory are reported as uncovered. Run `make clean REPORT_DIR=/path/to/reports` manually to remove old raw Trivy files and CVE reports before a new scan.
+The normalized reports are `docker-cve-report.json`, `arch-cve-report.json`, and `omarchy-cve-report.json`. Package discovery reads Arch `desc` files and Omarchy plugin manifests directly in Rust; the Rust application does not invoke `pacman` or `omarchy plugin list`. Local image scanning invokes the digest-pinned Trivy CLI at `~/.local/share/nanoswarm/reports/.trivy/trivy`. Arch findings use the Arch Security Tracker; Omarchy plugins without a matching advisory are reported as uncovered. Run `make clean REPORT_DIR=/path/to/reports` manually to remove old raw Trivy files and CVE reports before a new scan.
 
 ## Usage
 
@@ -96,7 +96,7 @@ The hook invokes the installed `nanoswarm agent-prompt` CLI directly; that CLI i
 
 All Makefile stages are defined in the Rust Dagger SDK pipeline at `rust/dagger-pipeline` and invoked through `dagger run`:
 
-Rust unit tests cover Trivy JSON parsing, normalized report writing, local image ID deduplication, and host-command exit handling. The pinned Trivy CLI runs directly when the QML button invokes `nanoswarm scan-local-images`; Make and Dagger run only tests, linting, CI, packaging, installation, and plugin validation.
+Rust unit tests cover Trivy JSON parsing, normalized report writing, local image ID deduplication, metadata parsing, and digest formatting. Direct integration tests cover real Arch and Omarchy metadata plus pinned Omarchy and Trivy CLI invocation. Make and Dagger run only tests, linting, CI, packaging, installation, and plugin validation.
 
 Fallback CLI integration is tested directly, outside Make and Dagger:
 

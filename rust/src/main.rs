@@ -4,6 +4,7 @@
 
 mod local_scan;
 mod packages;
+mod pins;
 mod scanner;
 
 use std::{

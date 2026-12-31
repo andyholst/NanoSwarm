@@ -187,8 +187,14 @@ fn boundary_is_documented(world: &mut RuntimeBoundaryWorld) {
     assert!(world.readme.contains("nanoswarm scan-local-images"));
     assert!(world.readme.contains("nanoswarm scan-arch-packages"));
     assert!(world.readme.contains("nanoswarm scan-omarchy-packages"));
-    assert!(world.readme.contains("pacman -Q"));
-    assert!(world.readme.contains("omarchy plugin list --json"));
+    assert!(world.readme.contains(
+        "Package discovery reads Arch `desc` files and Omarchy plugin manifests directly in Rust"
+    ));
+    assert!(
+        world
+            .readme
+            .contains("does not invoke `pacman` or `omarchy plugin list`")
+    );
     assert!(world.readme.contains(".trivy/trivy"));
     assert!(!world.readme.contains("make scan-image"));
     assert!(!world.readme.contains("make scan-arch-packages"));
@@ -215,17 +221,16 @@ fn read_fallback(world: &mut RuntimeBoundaryWorld) {
 
 /// Checks direct fallback command execution and host integration-test wiring.
 #[then(
-    "pacman, omarchy plugin list, and pinned Trivy run directly; runtime_fallback_cli is not a Make or Dagger stage"
+    "Arch and Omarchy metadata are parsed in Rust; pinned Omarchy and Trivy CLIs run directly; runtime_fallback_cli is not a Make or Dagger stage"
 )]
 fn fallback_clis_are_direct(world: &mut RuntimeBoundaryWorld) {
-    assert!(world.packages.contains("Command::new(\"pacman\")"));
-    assert!(world.packages.contains("Command::new(\"omarchy\")"));
-    assert!(world.packages.contains("pub fn agent_prompt"));
-    assert!(
-        world
-            .local_scan
-            .contains("report_dir.join(\".trivy/trivy\")")
-    );
+    assert!(!world.packages.contains("Command::new(\"pacman\")"));
+    assert!(!world.packages.contains("\"plugin\", \"list\", \"--json\""));
+    assert!(world.packages.contains("parse_pacman_desc"));
+    assert!(world.packages.contains("collect_plugin_packages"));
+    assert!(world.packages.contains("Command::new(OMARCHY_AGENT_CLI)"));
+    assert!(world.packages.contains("verify_omarchy_agent_cli"));
+    assert!(world.local_scan.contains("verify_trivy_cli"));
     assert!(world.local_scan.contains("Command::new(program)"));
     assert!(!world.pipeline.contains("\"runtime_fallback_cli\".into()"));
     for source in [&world.packages, &world.local_scan] {
