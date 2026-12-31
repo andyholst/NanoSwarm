@@ -1,8 +1,25 @@
 {
   "bar.title": "NanoSwarm",
-  "bar.tooltip": "Open the NanoSwarm full-screen system console",
+  "bar.tooltip": "Open the NanoSwarm system console",
+  "bar.open": "OPEN",
   "panel.title": "NANOSWARM // LCARS CONSOLE",
   "panel.subtitle": "Select a scan deck",
   "panel.detail": "Read-only analysis and remediation report.",
-  "panel.status": "Navigation ready; scanning backend tracked separately."
+  "panel.status": "Navigation ready; scanning backend tracked separately.",
+  "section.omarchy": "Omarchy packages",
+  "section.arch": "Arch packages",
+  "section.configuration": "Configuration files",
+  "section.docker": "Docker images",
+  "section.ports": "Open ports",
+  "report.noDocker": "No Docker image CVE report found.",
+  "report.noFindings": "No CVE findings in Docker image report.",
+  "report.generate": "Generate CVE reports",
+  "report.generating": "Generating...",
+  "report.generated": "CVE reports generated.",
+  "report.failed": "CVE report generation failed. %1",
+  "detail.loading": "Loading local and NVD CVE details\n%1",
+  "detail.failed": "CVE detail failed: %1",
+  "status.unavailable": "unavailable",
+  "action.agent": "Agent",
+  "action.close": "Close"
 }

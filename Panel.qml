@@ -9,12 +9,9 @@ import qs.Ui
 Panel {
   id: root
   moduleName: "io.github.andyholst.nanoswarm"
-  ipcTarget: "io.github.andyholst.nanoswarm"
-  manageIpc: false
 
   property var anchorItem: null
-  property var hostWidget: null
-  readonly property var barIdentity: hostWidget || root
+  property var panelOwner: null
 
   function open() {
     root.controller.show()
@@ -32,22 +29,34 @@ Panel {
   }
 
   property int selectedIndex: 0
-  property string currentStardate: "--------"
-  property string currentImageReport: "No Docker image CVE report found."
+  property string stardateText: "--------"
+  property bool stardateFailed: false
+  readonly property string currentStardate: stardateFailed ? strings.t("status.unavailable") : stardateText
+  property string reportStatus: "noDocker"
+  property string reportOutput: ""
+  readonly property string currentImageReport: {
+    if (reportStatus === "generating") return strings.t("report.generating")
+    if (reportStatus === "generated") return strings.t("report.generated")
+    if (reportStatus === "failed") return strings.t("report.failed").arg(imageReportError)
+    if (reportStatus === "noDocker") return strings.t("report.noDocker")
+    if (reportStatus === "noFindings") return strings.t("report.noFindings")
+    return reportOutput
+  }
   property var currentImageReportLines: []
   property string selectedImageReportLine: ""
   property string selectedImageReportCve: ""
   property int selectedImageReportIndex: -1
-  property string currentImageReportDetail: ""
+  property string detailStatus: ""
+  property string detailOutput: ""
+  readonly property string currentImageReportDetail: {
+    if (detailStatus === "loading") return strings.t("detail.loading").arg(selectedImageReportLine)
+    if (detailStatus === "failed") return strings.t("detail.failed").arg(imageReportError + "\n" + selectedImageReportLine)
+    if (detailStatus === "output") return detailOutput
+    return selectedImageReportLine
+  }
   property string imageReportError: ""
   property bool cveReportsGenerating: false
-  readonly property var sections: [
-    "Omarchy packages",
-    "Arch packages",
-    "Configuration files",
-    "Docker images",
-    "Open ports"
-  ]
+  readonly property var sections: ["omarchy", "arch", "configuration", "docker", "ports"]
   readonly property var stars: [
     {x: 0.06, y: 0.10}, {x: 0.18, y: 0.24}, {x: 0.31, y: 0.08},
     {x: 0.46, y: 0.18}, {x: 0.62, y: 0.06}, {x: 0.78, y: 0.22},
@@ -62,7 +71,27 @@ Panel {
     directory: Qt.resolvedUrl("i18n")
   }
 
-  readonly property color contentForeground: bar ? bar.foreground : Commons.Color.foreground
+  readonly property bool barVertical: root.bar ? root.bar.vertical : false
+  readonly property color contentForeground: root.bar ? root.bar.barForeground : Commons.Color.foreground
+
+  function neutralizeText(value) {
+    return String(value || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;")
+  }
+
+  function sectionLabel(id) {
+    return strings.t("section." + id)
+  }
+
+  function notifyReportStatus() {
+    reportNotificationProcess.running = false
+    reportNotificationProcess.running = true
+  }
+
   readonly property color consoleBackground: "#050810"
   readonly property color consolePanel: "#0b1020"
   readonly property color lcarsPurple: "#d9b8ff"
@@ -71,8 +100,8 @@ Panel {
   readonly property color lcarsAmber: "#f0c674"
 
   function switchPanel(direction) {
-    if (root.bar && typeof root.bar.switchPanelFrom === "function")
-      return root.bar.switchPanelFrom(root.barIdentity, direction)
+    if (root.bar && root.panelOwner && typeof root.bar.switchPanelFrom === "function")
+      return root.bar.switchPanelFrom(root.panelOwner, direction)
     return false
   }
 
@@ -113,7 +142,8 @@ Panel {
     root.selectedImageReportLine = line
     root.selectedImageReportCve = line.split("|")[0]
     root.selectedImageReportIndex = root.currentImageReportLines.indexOf(line)
-    root.currentImageReportDetail = "Loading local and NVD CVE details\n" + line
+    root.detailStatus = "loading"
+    root.detailOutput = ""
     root.imageReportError = ""
     imageDetailProcess.running = false
     imageDetailProcess.running = true
@@ -123,7 +153,8 @@ Panel {
     root.selectedImageReportLine = ""
     root.selectedImageReportCve = ""
     root.selectedImageReportIndex = -1
-    root.currentImageReportDetail = ""
+    root.detailStatus = ""
+    root.detailOutput = ""
   }
 
   function refreshImageReport() {
@@ -135,24 +166,24 @@ Panel {
     if (root.cveReportsGenerating) return
     root.cveReportsGenerating = true
     root.imageReportError = ""
-    root.currentImageReport = "Generating CVE reports..."
+    root.reportStatus = "generating"
     cveReportGenerationProcess.running = false
     cveReportGenerationProcess.running = true
   }
 
   onSelectedIndexChanged: function() {
-    if (root.sections[root.selectedIndex] === "Docker images") root.refreshImageReport()
+    if (root.sections[root.selectedIndex] === "docker") root.refreshImageReport()
   }
 
   Component.onCompleted: {
     panel.ensureContent()
-    if (root.sections[root.selectedIndex] === "Docker images") root.refreshImageReport()
+    if (root.sections[root.selectedIndex] === "docker") root.refreshImageReport()
   }
 
   KeyboardPanel {
     id: panel
     anchorItem: root.anchorItem
-    owner: root.barIdentity
+    owner: root.panelOwner
     bar: root.bar
     open: root.opened
     centerOnBar: true
@@ -166,7 +197,7 @@ Panel {
       implicitHeight: Style.space(480)
 
       onMoveRequested: function(dx, dy) {
-        if (dy !== 0) root.moveSelection(dy)
+        root.moveSelection(root.barVertical ? dy : dx)
       }
       onActivateRequested: function() {
         // Navigation is active; scanning remains tracked in issues #7-#10.
@@ -297,7 +328,7 @@ Panel {
                 Text {
                   anchors.centerIn: parent
                   textFormat: Text.PlainText
-                  text: (modelData === root.sections[root.selectedIndex] ? "> " : "  ") + modelData
+                  text: (modelData === root.sections[root.selectedIndex] ? "> " : "  ") + sectionLabel(modelData)
                   color: modelData === root.sections[root.selectedIndex] ? "#050810" : root.contentForeground
                   font.family: "monospace"
                   font.pixelSize: Style.font.body
@@ -329,7 +360,7 @@ Panel {
             Text {
               x: Style.space(16)
               y: Style.space(20)
-              text: root.sections[root.selectedIndex]
+              text: sectionLabel(root.sections[root.selectedIndex])
               textFormat: Text.PlainText
               color: root.lcarsGreen
               font.family: "monospace"
@@ -345,11 +376,11 @@ Panel {
               height: Style.space(36)
               radius: Style.space(12)
               color: root.cveReportsGenerating ? root.lcarsAmber : root.lcarsBlue
-              visible: root.sections[root.selectedIndex] === "Docker images"
+              visible: root.sections[root.selectedIndex] === "docker"
 
               Text {
                 anchors.centerIn: parent
-                text: root.cveReportsGenerating ? "Generating..." : "Generate CVE reports"
+                text: root.cveReportsGenerating ? strings.t("report.generating") : strings.t("report.generate")
                 textFormat: Text.PlainText
                 color: "#050810"
                 font.family: "monospace"
@@ -372,7 +403,7 @@ Panel {
               anchors.rightMargin: Style.space(16)
               anchors.topMargin: Style.space(56)
               anchors.bottomMargin: Style.space(12)
-              visible: root.sections[root.selectedIndex] === "Docker images"
+              visible: root.sections[root.selectedIndex] === "docker"
               clip: true
               model: root.currentImageReportLines
               delegate: Item {
@@ -399,7 +430,7 @@ Panel {
                   }
 
                   Text {
-                    text: "Agent"
+                    text: strings.t("action.agent")
                     textFormat: Text.PlainText
                     color: root.lcarsBlue
                     font.family: "monospace"
@@ -416,7 +447,7 @@ Panel {
             Text {
               x: Style.space(16)
               y: Style.space(56)
-              visible: root.sections[root.selectedIndex] !== "Docker images"
+              visible: root.sections[root.selectedIndex] !== "docker"
               text: strings.t("panel.detail")
               textFormat: Text.PlainText
               color: root.contentForeground
@@ -427,7 +458,7 @@ Panel {
             Text {
               x: Style.space(16)
               y: Style.space(56)
-              visible: root.sections[root.selectedIndex] === "Docker images" && root.currentImageReportLines.length === 0
+              visible: root.sections[root.selectedIndex] === "docker" && root.currentImageReportLines.length === 0
               text: root.currentImageReport
               textFormat: Text.PlainText
               color: root.contentForeground
@@ -496,7 +527,7 @@ Panel {
         Text {
           id: detailText
           width: parent.width - 2 * Style.space(16)
-          text: root.currentImageReportDetail || root.selectedImageReportLine
+          text: root.currentImageReportDetail
           textFormat: Text.PlainText
           color: root.contentForeground
           font.family: "monospace"
@@ -510,7 +541,7 @@ Panel {
         anchors.bottom: parent.bottom
         anchors.leftMargin: Style.space(16)
         anchors.bottomMargin: Style.space(16)
-        text: "Agent"
+        text: strings.t("action.agent")
         textFormat: Text.PlainText
         color: root.lcarsBlue
         font.family: "monospace"
@@ -526,7 +557,7 @@ Panel {
         anchors.bottom: parent.bottom
         anchors.rightMargin: Style.space(16)
         anchors.bottomMargin: Style.space(16)
-        text: "Close"
+        text: strings.t("action.close")
         textFormat: Text.PlainText
         color: root.lcarsAmber
         font.pixelSize: Style.font.body
@@ -552,12 +583,13 @@ Panel {
     onExited: function(exitCode) {
       root.cveReportsGenerating = false
       if (exitCode === 0) {
-        root.currentImageReport = "CVE reports generated."
+        root.reportStatus = "generated"
         root.refreshImageReport()
       } else {
-        root.currentImageReport = "CVE report generation failed. " + root.imageReportError
+        root.reportStatus = "failed"
         root.currentImageReportLines = []
       }
+      root.notifyReportStatus()
     }
   }
 
@@ -571,7 +603,8 @@ Panel {
       waitForEnd: true
       onStreamFinished: {
         var value = text.trim()
-        root.currentImageReportDetail = value || root.selectedImageReportLine
+        root.detailOutput = value || root.selectedImageReportLine
+        root.detailStatus = "output"
       }
     }
     stderr: StdioCollector {
@@ -580,9 +613,7 @@ Panel {
       onStreamFinished: root.imageReportError = text.trim()
     }
     onExited: function(exitCode) {
-      if (exitCode !== 0)
-        root.currentImageReportDetail = "CVE detail failed: " + root.imageReportError
-          + "\n" + root.selectedImageReportLine
+      if (exitCode !== 0) root.detailStatus = "failed"
     }
   }
 
@@ -599,13 +630,14 @@ Panel {
       waitForEnd: true
       onStreamFinished: {
         var value = text.trim()
-        root.currentImageReport = value || "No CVE findings in Docker image report."
+        root.reportOutput = value
+        root.reportStatus = value ? "output" : "noFindings"
         root.currentImageReportLines = value ? value.split("\n") : []
       }
     }
     onExited: function(exitCode) {
       if (exitCode !== 0) {
-        root.currentImageReport = "No Docker image CVE report found."
+        root.reportStatus = "noDocker"
         root.currentImageReportLines = []
       }
     }
@@ -619,12 +651,21 @@ Panel {
       waitForEnd: true
       onStreamFinished: {
         var value = text.trim()
-        if (value) root.currentStardate = value
+        if (value) {
+          root.stardateText = value
+          root.stardateFailed = false
+        }
       }
     }
     onExited: function(exitCode) {
-      if (exitCode !== 0) root.currentStardate = "unavailable"
+      if (exitCode !== 0) root.stardateFailed = true
     }
     Component.onCompleted: stardateProcess.running = true
+  }
+
+  Process {
+    id: reportNotificationProcess
+    command: ["omarchy-notification-send", "NanoSwarm", root.neutralizeText(root.currentImageReport)]
+    running: false
   }
 }

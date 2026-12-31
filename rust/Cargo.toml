@@ -1,6 +1,6 @@
 [package]
 name = "nanoswarm"
-version = "0.0.4"
+version = "0.0.5"
 edition = "2024"
 description = "NanoSwarm Rust vulnerability-triage backend"
 license = "MIT"
@@ -48,4 +48,8 @@ name = "runtime_fallback_cli"
 
 [[test]]
 name = "dependency_pins_gherkin"
+harness = false
+
+[[test]]
+name = "plugin_security_gherkin"
 harness = false

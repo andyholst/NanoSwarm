@@ -1,5 +1,4 @@
 import QtQuick
-import Quickshell
 import qs.Commons
 import qs.Ui
 import qs.Commons as Commons
@@ -13,10 +12,19 @@ BarWidget {
     directory: Qt.resolvedUrl("i18n")
   }
 
+  function neutralizeText(value) {
+    return String(value || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;")
+  }
+
   readonly property bool opened: panelLoader.item ? panelLoader.item.opened === true : false
   readonly property real openPanelIndicatorWidth: button.implicitWidth
   readonly property real openPanelIndicatorHeight: Math.max(Style.space(10), Math.round(Style.bar.iconSlot * 0.55))
-  readonly property bool popoutSwitchClosing: panelLoader.item ? panelLoader.item.popoutSwitchClosing === true : false
+  readonly property bool popoutSwitchClosing: false
 
   function open() {
     if (panelLoader.item) panelLoader.item.open()
@@ -31,23 +39,21 @@ BarWidget {
   }
 
   function closeForPopoutSwitch() {
-    if (panelLoader.item) panelLoader.item.closeForPopoutSwitch()
+    root.close()
   }
 
   function injectPanel() {
     var target = panelLoader.item
     if (!target) return
     if ("bar" in target) target.bar = root.bar
-    if ("settings" in target) target.settings = root.settings
     if ("anchorItem" in target) target.anchorItem = button
-    if ("hostWidget" in target) target.hostWidget = root
+    if ("panelOwner" in target) target.panelOwner = root
   }
 
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
   onBarChanged: injectPanel()
-  onSettingsChanged: injectPanel()
 
   Loader {
     id: panelLoader
@@ -57,19 +63,6 @@ BarWidget {
     onLoaded: {
       root.injectPanel()
       Qt.callLater(root.injectPanel)
-    }
-  }
-
-  ShellIpc {
-    target: "io.github.andyholst.nanoswarm"
-
-    function open(): void { root.open() }
-    function close(): void { root.close() }
-    function show(): void { root.open() }
-    function hide(): void { root.close() }
-    function toggle(): void { root.togglePanel() }
-    function showCveDetail(line: string): void {
-      if (panelLoader.item) panelLoader.item.showImageReportDetail(line)
     }
   }
 
@@ -86,8 +79,8 @@ BarWidget {
         smooth: true
       }
     }
-    labelText: opened ? "OPEN" : ""
-    tooltipText: strings.t("bar.tooltip")
+    labelText: opened ? strings.t("bar.open") : ""
+    tooltipText: root.neutralizeText(strings.t("bar.tooltip"))
     onPressed: function(buttonCode) {
       root.togglePanel()
     }

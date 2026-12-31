@@ -249,7 +249,11 @@ fn docker_section_displays_report(world: &mut TrivyWorld) {
             .contains("root.currentImageReportLines.indexOf(line)")
     );
     assert!(world.panel.contains("closeImageReportDetail"));
-    assert!(world.panel.contains("Loading local and NVD CVE details"));
+    assert!(
+        world
+            .panel
+            .contains("strings.t(\"detail.loading\").arg(selectedImageReportLine)")
+    );
     assert!(!world.panel.contains("PopupCard"));
     assert!(world.panel.contains("Flickable"));
     assert!(world.panel.contains("list-cves"));
@@ -276,11 +280,7 @@ fn docker_section_displays_report(world: &mut TrivyWorld) {
             .panel
             .contains("onClicked: root.showImageReportDetail(modelData)")
     );
-    assert!(
-        world
-            .bar_widget
-            .contains("function showCveDetail(line: string): void")
-    );
+    assert!(world.bar_widget.contains("injectPanel"));
     assert!(world.panel.contains("severityColor"));
 }
 
