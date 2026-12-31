@@ -53,8 +53,12 @@ clean:
 	@rm -rf "$(REPORT_DIR)/images"
 
 pr-preflight:
-	$(MAKE) INSTALL_ROOT="$(INSTALL_ROOT)" dagger-version-check test lint omarchy-plugin-validation package install plugin-test hook-check
 	git fetch origin main
+	hooks/rust-pin-check.sh
+	hooks/rust-style-check.sh
+	hooks/openspec-gherkin-check.sh
+	hooks/version-check.sh
+	$(MAKE) INSTALL_ROOT="$(INSTALL_ROOT)" dagger-version-check test lint omarchy-plugin-validation package install plugin-test hook-check
 	git diff --check origin/main
 
 # After committing, supply PR_BODY, ISSUE_BODY, OPENSPEC_TASKS, and PR_TITLE.
