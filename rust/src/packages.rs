@@ -10,6 +10,10 @@ use std::process::Command;
 use std::time::Duration;
 
 const MAX_JSON_BYTES: usize = 2 * 1024 * 1024;
+const MAX_JSON_ITEMS: usize = 4096;
+const MAX_STRING_CHARS: usize = 4096;
+const MAX_IDENTIFIER_CHARS: usize = 64;
+const MAX_TIMESTAMP_CHARS: usize = 64;
 const OMARCHY_AGENT_CLI: &str = "/usr/share/omarchy/bin/omarchy";
 const OMARCHY_AGENT_SHA256: &str =
     "40b9a78de09c1d9769fff5c29d9218a72c7cbf92e8ad1143aac611d6c1dd0d3d";
@@ -512,9 +516,51 @@ pub fn cve_detail_by_id(report_path: &str, cve: &str) -> Result<String> {
 /// Returns whether a string is a safe CVE identifier for an HTTPS URL.
 fn valid_cve_identifier(cve: &str) -> bool {
     !cve.is_empty()
+        && cve.len() <= MAX_IDENTIFIER_CHARS
         && cve
             .chars()
             .all(|character| character.is_ascii_alphanumeric() || character == '-')
+}
+
+/// Returns whether a timestamp string is bounded and ISO-style.
+fn valid_timestamp_text(text: &str) -> bool {
+    !text.is_empty()
+        && text.len() <= MAX_TIMESTAMP_CHARS
+        && text.chars().all(|character| {
+            character.is_ascii_digit() || matches!(character, '-' | 'T' | 'Z' | ':' | '.' | '+')
+        })
+}
+
+/// Validates downloaded JSON collection, string, and timestamp bounds recursively.
+fn validate_json_bounded(value: &Value) -> Result<()> {
+    match value {
+        Value::Array(values) => {
+            if values.len() > MAX_JSON_ITEMS {
+                return Err(eyre!("JSON collection exceeds {MAX_JSON_ITEMS} items"));
+            }
+            for entry in values {
+                validate_json_bounded(entry)?;
+            }
+        }
+        Value::Object(entries) => {
+            for (key, entry) in entries {
+                if matches!(
+                    key.as_str(),
+                    "published" | "lastModified" | "modified" | "publishedAt"
+                ) && let Some(text) = entry.as_str()
+                    && !valid_timestamp_text(text)
+                {
+                    return Err(eyre!("invalid or oversized timestamp field {key}"));
+                }
+                validate_json_bounded(entry)?;
+            }
+        }
+        Value::String(text) if text.chars().count() > MAX_STRING_CHARS => {
+            return Err(eyre!("JSON string exceeds {MAX_STRING_CHARS} characters"));
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 /// Fetches a bounded JSON response from an explicit HTTPS endpoint.
@@ -543,14 +589,17 @@ fn fetch_json(url: &str) -> Result<Value> {
     if bytes.len() > MAX_JSON_BYTES {
         return Err(eyre!("JSON response exceeds {MAX_JSON_BYTES} bytes"));
     }
-    serde_json::from_slice(&bytes).map_err(|error| eyre!("parse JSON response: {error}"))
+    let value: Value =
+        serde_json::from_slice(&bytes).map_err(|error| eyre!("parse JSON response: {error}"))?;
+    validate_json_bounded(&value)?;
+    Ok(value)
 }
 
 /// Returns a bounded string field for human-readable display.
 fn detail_text(value: &Value, key: &str) -> Option<String> {
     value[key]
         .as_str()
-        .map(|text| text.chars().take(4096).collect())
+        .map(|text| text.chars().take(MAX_STRING_CHARS).collect())
 }
 
 /// Formats a local report finding as readable text, including its fix.
@@ -801,6 +850,18 @@ mod tests {
     fn fetch_json_rejects_non_https() {
         let error = fetch_json("http://example.invalid").unwrap_err();
         assert!(error.to_string().contains("must use HTTPS"));
+    }
+
+    /// Downloaded JSON is bounded by collection, string, identifier, and timestamp limits.
+    #[test]
+    fn downloaded_data_bounds_are_enforced() {
+        assert!(validate_json_bounded(&json!({"published": "2026-12-31T22:00:00Z"})).is_ok());
+        assert!(validate_json_bounded(&json!({"published": "not a timestamp"})).is_err());
+        assert!(validate_json_bounded(&Value::String("x".repeat(MAX_STRING_CHARS + 1))).is_err());
+        let oversized = Value::Array(vec![Value::Null; MAX_JSON_ITEMS + 1]);
+        assert!(validate_json_bounded(&oversized).is_err());
+        assert!(valid_cve_identifier("CVE-2026-0001"));
+        assert!(!valid_cve_identifier(&"A".repeat(MAX_IDENTIFIER_CHARS + 1)));
     }
 
     /// Agent prompts reject unsafe input before invoking the Omarchy CLI.
