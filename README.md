@@ -117,6 +117,8 @@ make hook-check
 
 Before pushing a PR, run the complete suite and bump the patch version by `0.0.1` in both `rust/Cargo.toml` and `manifest.json`.
 
+`make pr-preflight` fetches the latest `origin/main`, checks Rust pins, style, OpenSpec/Gherkin mapping, and the single patch increment, then runs the complete suite and checks the diff. `make lint` uses `qmllint` when available; otherwise it prints that `qmllint` was not run and uses `omarchy agent look plugin` for preview validation. GitHub Actions runners and workflows are never run.
+
 ## Remove
 
 ```sh

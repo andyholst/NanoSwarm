@@ -8,13 +8,27 @@ const RUST_IMAGE: &str = "cgr.dev/chainguard/rust@sha256:abb22cfd53fdd7bddf35d9c
 const WOLFI_IMAGE: &str = "cgr.dev/chainguard/wolfi-base@sha256:219f9c5cd1ecea53a219a1426dfb3da9df0fc42a9fafabe6e27a7cd9d8c1f233";
 const BASH_VERSION: &str = "5.3-r15";
 const PLUGIN_ID: &str = "io.github.andyholst.nanoswarm";
+const GHERKIN_TESTS: &[&str] = &[
+    "nanoswarm_gherkin",
+    "trivy_gherkin",
+    "docker_button_gherkin",
+    "refactor_gherkin",
+    "worktree_cleanup_gherkin",
+    "runtime_boundary_gherkin",
+    "dependency_pins_gherkin",
+    "plugin_security_gherkin",
+    "validation_workflow_gherkin",
+];
 
-/// Executes a host command and returns an error on failure.
+/// Executes a host command with a bounded Omarchy IPC timeout.
 fn run_host(args: &[String]) -> Result<()> {
     let (program, rest) = args
         .split_first()
         .ok_or_else(|| eyre!("empty host command"))?;
-    let status = Command::new(program).args(rest).status()?;
+    let status = Command::new(program)
+        .args(rest)
+        .env("OMARCHY_SHELL_IPC_TIMEOUT", "30s")
+        .status()?;
     if !status.success() {
         return Err(eyre!("host command failed: {}", args.join(" ")));
     }
@@ -39,6 +53,23 @@ fn run_plugin_validate(plugin_dir: &str) -> Result<()> {
     ])
 }
 
+/// Waits for the existing Omarchy shell IPC endpoint to become ready.
+fn wait_for_shell() -> Result<()> {
+    for _ in 0..50 {
+        let ready = Command::new("omarchy")
+            .args(["shell", "shell", "ping"])
+            .output()
+            .is_ok_and(|output| output.status.success());
+        if ready {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    Err(eyre!(
+        "omarchy-shell did not respond after plugin reinstall"
+    ))
+}
+
 fn run_plugin_reinstall(plugin_dir: &str) -> Result<()> {
     run_host(&[
         "omarchy".into(),
@@ -47,6 +78,7 @@ fn run_plugin_reinstall(plugin_dir: &str) -> Result<()> {
         PLUGIN_ID.into(),
         "--yes".into(),
     ])?;
+    wait_for_shell()?;
     // Removing the plugin unloads it; adding with --enable reloads it without restarting the shell.
     run_host(&[
         "omarchy".into(),
@@ -55,7 +87,8 @@ fn run_plugin_reinstall(plugin_dir: &str) -> Result<()> {
         plugin_dir.into(),
         "--enable".into(),
         "--yes".into(),
-    ])
+    ])?;
+    wait_for_shell()
 }
 
 fn run_plugin_test(plugin_dir: &str) -> Result<()> {
@@ -91,6 +124,7 @@ fn run_qml_lint(plugin_dir: &str) -> Result<()> {
         args.extend(files);
         run_host(&args)
     } else {
+        println!("qmllint unavailable; using omarchy agent look plugin instead");
         run_host(&[
             "omarchy".into(),
             "agent".into(),
@@ -207,6 +241,7 @@ async fn main() -> Result<()> {
                     .with_exec(vec![
                         "cargo",
                         "test",
+                        "--locked",
                         "--manifest-path",
                         "/repo/rust/Cargo.toml",
                         "--bin",
@@ -215,6 +250,7 @@ async fn main() -> Result<()> {
                     .with_exec(vec![
                         "cargo",
                         "test",
+                        "--locked",
                         "--manifest-path",
                         "/repo/rust/Cargo.toml",
                         "--test",
@@ -223,33 +259,21 @@ async fn main() -> Result<()> {
                     .stdout()
                     .await?;
                 print!("{output}");
+                for test in GHERKIN_TESTS.iter().copied() {
+                    run_host(&[
+                        "cargo".into(),
+                        "test".into(),
+                        "--locked".into(),
+                        "--manifest-path".into(),
+                        host_manifest.clone(),
+                        "--test".into(),
+                        test.into(),
+                    ])?;
+                }
                 run_host(&[
                     "cargo".into(),
                     "test".into(),
-                    "--manifest-path".into(),
-                    host_manifest.clone(),
-                    "--test".into(),
-                    "nanoswarm_gherkin".into(),
-                ])?;
-                run_host(&[
-                    "cargo".into(),
-                    "test".into(),
-                    "--manifest-path".into(),
-                    host_manifest.clone(),
-                    "--test".into(),
-                    "trivy_gherkin".into(),
-                ])?;
-                run_host(&[
-                    "cargo".into(),
-                    "test".into(),
-                    "--manifest-path".into(),
-                    host_manifest,
-                    "--test".into(),
-                    "runtime_boundary_gherkin".into(),
-                ])?;
-                run_host(&[
-                    "cargo".into(),
-                    "test".into(),
+                    "--locked".into(),
                     "--manifest-path".into(),
                     format!("{}/Cargo.toml", env!("CARGO_MANIFEST_DIR")),
                 ])?;
