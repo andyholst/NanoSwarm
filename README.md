@@ -1,6 +1,27 @@
 # NanoSwarm
 
-NanoSwarm is an Omarchy 4.5/4.6+ bar widget with a Rust vulnerability-triage backend. The Omarchy shell UI requires QML; Rust provides the backend CLI and tests. The plugin icon is a Federation-style security badge.
+NanoSwarm is an Omarchy 4.5/4.6+ bar widget with a Rust vulnerability-triage backend. The Omarchy shell UI requires QML; Rust provides the backend CLI and tests. The plugin icon is a plain-text shield guard icon.
+
+## Vision and purpose
+
+NanoSwarm makes installed-artifact vulnerability triage visible directly in Omarchy: packages, images, configuration, ports, and kernel metadata are inspected read-only, with explicit evidence and unknown states.
+
+### Why the plugin is necessary
+
+The QML bar and panel put that evidence where the user works, while the Rust backend provides reusable scanning, parsing, and reporting. This combines an accessible dashboard with a testable, pinned CLI rather than hiding results in a separate tool.
+
+### Safety and user control
+
+The vision is readable installed-artifact triage, explicit provenance and remediation guidance, safe read-only operation, and user-controlled external submissions. See [vision.md](vision.md) for the full vision and boundaries.
+
+## Documentation map
+
+### Behavior, sources, commands, and tests
+
+- Package views: `Panel.qml`, `rust/src/packages.rs`, and `rust/src/kernel.rs`; commands `scan-omarchy-packages`, `scan-arch-packages`, `kernel-view-scan`, and `package-status`; tests `scanner_buttons_gherkin` and `package_inventory_gherkin`; issue #38.
+- Aggregated guard: `rust/src/guard.rs`, `guard-status`, and `guard_icon_gherkin`; issue #39.
+- Provenance and validated links: `rust/src/provenance.rs` and `provenance_links_gherkin`; issue #23.
+- Validation workflow: `hooks/pr-preflight.sh`, `rust/dagger-pipeline/src/main.rs`, and the Make targets below; issue #5.
 
 ## Install
 
@@ -72,6 +93,8 @@ nanoswarm scan-arch-packages ~/.local/share/nanoswarm/reports/arch-tracker.json 
 nanoswarm scan-omarchy-packages ~/.local/share/nanoswarm/reports/arch-tracker.json ~/.local/share/nanoswarm/reports/omarchy-cve-report.json
 ```
 
+### Package view actions and statuses
+
 The QML dashboard exposes explicit **Scan Omarchy/AUR**, **Scan Arch packages**, and **Scan kernel packages** buttons in their respective views. Each button invokes the installed pinned `nanoswarm` CLI directly, without Docker images or Make/Dagger application runtime. The kernel button runs `nanoswarm kernel-view-scan REPORT_DIR`, which reuses kernel inventory and scanning and writes `kernel-inventory.json`, `kernel-cve.json`, and `kernel-actionable.json` under the report directory.
 
 Run `nanoswarm package-status REPORT_JSON` to read a normalized report without modifying it. Its JSON status is explicitly `vulnerable`, `uncovered`, `unavailable`, or `no-known-vulnerability`; missing, malformed, uncovered, and unavailable evidence is never presented as safe. The dashboard uses the same status command to list findings and uncovered entries in each package view.
@@ -92,7 +115,7 @@ This command reads package metadata and local advisory JSON directly in Rust. Ar
 
 Run `nanoswarm scan-hardening ~/.local/share/nanoswarm/reports/configuration-cve-report.json` to read firewall policy, SSH and sudo configuration, sysctl values, plugin manifests, and `/proc/net` listening sockets. The scanner never modifies configuration or executes plugin content. Findings include the exact path, evidence, severity, and remediation. Each check reports `available` or `unavailable`; unreadable sources are explicit rather than safe. Listening-port findings include host, port, protocol, and evidence. Made-up insecure fixtures cover every check and verify that configuration fixtures remain unchanged.
 
-The normalized reports are `docker-cve-report.json`, `arch-cve-report.json`, `omarchy-cve-report.json`, and `configuration-cve-report.json`. Package discovery reads Arch `desc` files and Omarchy plugin manifests directly in Rust; the Rust application does not invoke `pacman` or `omarchy plugin list`. Local image scanning invokes the digest-pinned Trivy CLI at `~/.local/share/nanoswarm/reports/.trivy/trivy`. Arch findings use the Arch Security Tracker; packages without a matching advisory are reported as uncovered. Run `nanoswarm inventory` to print a combined inventory with Omarchy packages before Arch packages. Each entry includes package, installed version, source, and an explicit `uncovered` or `unavailable` status. Run `make clean REPORT_DIR=/path/to/reports` manually to remove old raw Trivy files and CVE reports before a new scan.
+The normalized reports are `docker-cve-report.json`, `arch-cve-report.json`, `omarchy-cve-report.json`, `configuration-cve-report.json`, and `kernel-cve.json`. Package discovery reads Arch `desc` files and Omarchy plugin manifests directly in Rust; the Rust application does not invoke `pacman` or `omarchy plugin list`. Local image scanning invokes the digest-pinned Trivy CLI at `~/.local/share/nanoswarm/reports/.trivy/trivy`. Arch findings use the Arch Security Tracker; packages without a matching advisory are reported as uncovered. Run `nanoswarm inventory` to print a combined inventory with Omarchy packages before Arch packages. Each entry includes package, installed version, source, and an explicit `uncovered` or `unavailable` status. Run `make clean REPORT_DIR=/path/to/reports` manually to remove old raw Trivy files and CVE reports before a new scan.
 
 ## Actionable CVE reports
 
@@ -125,7 +148,7 @@ The Rust backend keeps package, Docker, configuration, port, kernel, and hotfix-
 
 `kernel-inventory` and `kernel-scan` provide read-only running-kernel and installed-kernel-package collection. `open-browser HTTPS_URL` opens only validated HTTPS links through the digest-pinned `/usr/bin/xdg-open`; malformed, non-HTTPS, and credential-bearing URLs are rejected. Vulnerability detail views expose labeled CVE, advisory, maintainer/upstream, and repository actions as plain text. Pacman and plugin manifests provide best-effort maintainer, upstream, repository, contribution, and SBOM provenance; missing metadata remains explicitly `unknown`.
 
-Click the swarm icon in the Omarchy bar to open the full-screen system console. The console provides mouse and keyboard navigation across Omarchy packages, Arch packages, configuration files, Docker images, and open ports. The Rust CLI remains available separately. The widget and panel use `Commons.Translations` and the flat JSON catalog in `i18n/en.json`.
+Click the swarm icon in the Omarchy bar to open the full-screen system console. The console provides mouse and keyboard navigation across Omarchy packages, Arch packages, kernel packages, configuration files, Docker images, and open ports. The Rust CLI remains available separately. The widget and panel use `Commons.Translations` and the flat JSON catalog in `i18n/en.json`.
 
 ## Guard icon
 
@@ -156,7 +179,15 @@ The hook invokes the installed `nanoswarm agent-prompt` CLI directly; that CLI i
 - Rust and Cargo for the backend
 - The `nanoswarm` binary on `PATH` for bar-button execution
 
+## Continuous documentation maintenance
+
+### Keep documentation synchronized
+
+When behavior or validation changes, update `README.md` and `vision.md` together with the corresponding OpenSpec change under `openspec/changes/`, its `features/` scenario, and its dedicated Rust test target. Register that target in `rust/Cargo.toml` and `rust/dagger-pipeline/src/main.rs`, then run `hooks/pr-preflight.sh`. The `documentation_vision_gherkin` target checks heading hierarchy, cross-references, vision, and the documented validation boundary; it runs as part of the complete preflight suite. GitHub Actions runners and workflows are never run.
+
 ## Development
+
+### Validation workflow
 
 All Makefile stages are defined in the Rust Dagger SDK pipeline at `rust/dagger-pipeline` and invoked through `dagger run`:
 
