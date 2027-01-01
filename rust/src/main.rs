@@ -11,6 +11,7 @@ mod kernel;
 mod local_scan;
 mod packages;
 mod pins;
+mod provenance;
 mod reporting;
 mod scanner;
 
@@ -413,6 +414,16 @@ async fn main() -> ExitCode {
         }
     }
 
+    if args.len() == 2 && args[0] == "open-browser" {
+        match provenance::open_browser(&args[1]) {
+            Ok(()) => return ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
     if args.len() == 2 && args[0] == "agent-prompt" {
         match packages::agent_prompt(&args[1]) {
             Ok(()) => return ExitCode::SUCCESS,
@@ -433,7 +444,7 @@ nanoswarm verify-hotfix SECTION PACKAGE BEFORE_PACKAGES AFTER_PACKAGES TRACKER_J
 nanoswarm scan-hardening OUTPUT_JSON | \
 nanoswarm match-package-advisories SECTION TRACKER_JSON OSV_JSON NVD_JSON OUTPUT_JSON | \
 nanoswarm scan-arch-packages TRACKER_JSON OUTPUT_JSON | nanoswarm scan-omarchy-packages TRACKER_JSON OUTPUT_JSON | \
-nanoswarm write-actionable-report INPUT_REPORT... OUTPUT_JSON | nanoswarm inventory | nanoswarm agent-prompt PROMPT"
+nanoswarm write-actionable-report INPUT_REPORT... OUTPUT_JSON | nanoswarm inventory | nanoswarm agent-prompt PROMPT | nanoswarm open-browser HTTPS_URL"
         );
         return ExitCode::from(2);
     }

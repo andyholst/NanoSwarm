@@ -104,11 +104,13 @@ fn upstream_links(finding: &Value) -> Vec<String> {
             }
         }
     }
-    if let Some(url) = finding["upstream_url"].as_str()
-        && valid_advisory_url(url)
-        && !links.iter().any(|existing| existing == url)
-    {
-        links.push(url.to_string());
+    for key in ["upstream_url", "repository_url", "sbom_provenance"] {
+        if let Some(url) = finding[key].as_str()
+            && valid_advisory_url(url)
+            && !links.iter().any(|existing| existing == url)
+        {
+            links.push(url.to_string());
+        }
     }
     links.truncate(MAX_UPSTREAM_LINKS);
     links.sort();
@@ -207,7 +209,18 @@ fn canonical_finding(section: &str, finding: &Value) -> Value {
         "advisory_url": advisory_url(finding).unwrap_or_else(|| "unknown".into()),
         "upstream_links": upstream_links(finding),
         "maintainer": optional_text(finding, "maintainer"),
+        "upstream_url": optional_text(finding, "upstream_url"),
+        "repository_url": optional_text(finding, "repository_url"),
         "contribution_channel": optional_text(finding, "contribution_channel"),
+        "sbom_provenance": optional_text(finding, "sbom_provenance"),
+        "provenance": finding.get("provenance").cloned().unwrap_or_else(|| json!({
+            "status": "unknown",
+            "maintainer": "unknown",
+            "upstream_url": "unknown",
+            "repository_url": "unknown",
+            "contribution_channel": "unknown",
+            "sbom_provenance": "unknown"
+        })),
         "provenance_status": if provenance_known { "known" } else { "unknown" },
         "remediation_evidence": {
             "status": remediation_status,

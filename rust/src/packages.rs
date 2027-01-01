@@ -1,5 +1,6 @@
 //! Package, advisory, and normalized CVE report handling.
 
+use crate::provenance::{Provenance, parse_pacman_provenance, parse_plugin_provenance};
 use eyre::{Result, eyre};
 use serde_json::{Value, json};
 use std::cmp::Ordering;
@@ -18,11 +19,12 @@ const OMARCHY_AGENT_CLI: &str = "/usr/share/omarchy/bin/omarchy";
 const OMARCHY_AGENT_SHA256: &str =
     "40b9a78de09c1d9769fff5c29d9218a72c7cbf92e8ad1143aac611d6c1dd0d3d";
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Package {
     pub name: String,
     pub version: String,
     pub source: String,
+    pub provenance: Provenance,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -263,6 +265,7 @@ pub fn enumerate_arch_packages() -> Result<Vec<Package>> {
                 name,
                 version,
                 source: "arch".into(),
+                provenance: parse_pacman_provenance(&text),
             });
         }
     }
@@ -318,6 +321,7 @@ fn collect_plugin_packages(
             name: id.to_string(),
             version: version.to_string(),
             source: "omarchy".into(),
+            provenance: parse_plugin_provenance(&manifest),
         });
     }
     Ok(())
@@ -379,6 +383,13 @@ pub fn agent_prompt(prompt: &str) -> Result<()> {
     Ok(())
 }
 
+/// Returns normalized provenance with fixed source defaults where available.
+fn provenance_for_package(package: &Package) -> Provenance {
+    package
+        .provenance
+        .with_source_defaults(&package.source, &package.name)
+}
+
 pub fn normalized_package_report(
     section: &str,
     findings: &[PackageFinding],
@@ -387,6 +398,8 @@ pub fn normalized_package_report(
     let finding_values: Vec<Value> = findings
         .iter()
         .map(|finding| {
+            let provenance = provenance_for_package(&finding.package);
+            let provenance_json = provenance.to_json();
             let fix = match &finding.fixed_version {
                 Some(version) => json!({
                     "status": "available",
@@ -406,18 +419,32 @@ pub fn normalized_package_report(
                 "fix": fix,
                 "url": format!("https://nvd.nist.gov/vuln/{}", finding.cve),
                 "source": finding.source,
+                "provenance": provenance_json,
+                "maintainer": provenance.maintainer.clone(),
+                "upstream_url": provenance.upstream_url.clone(),
+                "repository_url": provenance.repository_url.clone(),
+                "contribution_channel": provenance.contribution_channel.clone(),
+                "sbom_provenance": provenance.sbom_provenance.clone(),
             })
         })
         .collect();
     let uncovered_values: Vec<Value> = uncovered
         .iter()
         .map(|package| {
+            let provenance = provenance_for_package(package);
+            let provenance_json = provenance.to_json();
             json!({
                 "package": package.name,
                 "installed_version": package.version,
                 "status": "uncovered",
                 "source": package.source,
                 "reason": "no matching advisory",
+                "provenance": provenance_json,
+                "maintainer": provenance.maintainer.clone(),
+                "upstream_url": provenance.upstream_url.clone(),
+                "repository_url": provenance.repository_url.clone(),
+                "contribution_channel": provenance.contribution_channel.clone(),
+                "sbom_provenance": provenance.sbom_provenance.clone(),
             })
         })
         .collect();
@@ -901,5 +928,40 @@ mod tests {
         assert_eq!(packages[0].name, "example.plugin");
         assert_eq!(packages[0].version, "1.0.0");
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Normalized package reports expose provenance and safe upstream links.
+    #[test]
+    fn normalized_report_exposes_provenance() {
+        let package = Package {
+            name: "openssl".into(),
+            version: "3.0.0-1".into(),
+            source: "arch".into(),
+            provenance: parse_pacman_provenance(
+                "%PACKAGER%\nExample Packager\n%URL%\nhttps://example.test/openssl\n%REPOSITORY%\nhttps://example.test/repo\n",
+            ),
+        };
+        let findings = vec![PackageFinding {
+            package: package.clone(),
+            cve: "CVE-2026-0001".into(),
+            severity: "high".into(),
+            fixed_version: None,
+            source: "arch".into(),
+        }];
+        let report = normalized_package_report("arch", &findings, &[package]);
+        let finding = &report["findings"][0];
+        assert_eq!(finding["maintainer"].as_str(), Some("Example Packager"));
+        assert_eq!(
+            finding["upstream_url"].as_str(),
+            Some("https://example.test/openssl")
+        );
+        assert_eq!(
+            finding["repository_url"].as_str(),
+            Some("https://example.test/repo")
+        );
+        assert_eq!(
+            report["uncovered"][0]["provenance"]["status"].as_str(),
+            Some("partial")
+        );
     }
 }

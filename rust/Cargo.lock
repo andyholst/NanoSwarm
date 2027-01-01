@@ -1120,7 +1120,7 @@ dependencies = [
 
 [[package]]
 name = "nanoswarm"
-version = "0.0.14"
+version = "0.0.15"
 dependencies = [
  "bollard",
  "cucumber",
@@ -1131,6 +1131,7 @@ dependencies = [
  "sha2",
  "tokio",
  "ureq",
+ "url",
 ]
 
 [[package]]

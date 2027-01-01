@@ -293,6 +293,10 @@ fn flat_translations(world: &mut PluginSecurityWorld) {
         "detail.failed",
         "status.unavailable",
         "action.agent",
+        "action.cve",
+        "action.advisory",
+        "action.maintainer",
+        "action.repository",
         "action.close",
     ] {
         assert!(english.contains_key(key), "missing catalog key {key}");

@@ -118,6 +118,7 @@ fn package_value(package: &HotfixPackage) -> Package {
         name: package.name.clone(),
         version: package.version.clone(),
         source: package.source.clone(),
+        ..Default::default()
     }
 }
 

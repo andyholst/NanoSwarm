@@ -21,5 +21,9 @@
   "detail.failed": "CVE detail failed: %1",
   "status.unavailable": "unavailable",
   "action.agent": "Agent",
+  "action.cve": "CVE %1",
+  "action.advisory": "Advisory %1",
+  "action.maintainer": "Maintainer / upstream %1",
+  "action.repository": "Repository %1",
   "action.close": "Close"
 }

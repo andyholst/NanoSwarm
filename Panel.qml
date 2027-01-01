@@ -48,6 +48,7 @@ Panel {
   property int selectedImageReportIndex: -1
   property string detailStatus: ""
   property string detailOutput: ""
+  property string detailBrowserUrl: ""
   readonly property string currentImageReportDetail: {
     if (detailStatus === "loading") return strings.t("detail.loading").arg(selectedImageReportLine)
     if (detailStatus === "failed") return strings.t("detail.failed").arg(imageReportError + "\n" + selectedImageReportLine)
@@ -155,6 +156,46 @@ Panel {
     root.selectedImageReportIndex = -1
     root.detailStatus = ""
     root.detailOutput = ""
+    root.detailBrowserUrl = ""
+  }
+
+  function detailObject() {
+    try {
+      var value = JSON.parse(root.detailOutput)
+      return value && typeof value === "object" ? value : ({})
+    } catch (error) {
+      return ({})
+    }
+  }
+
+  function detailValue(field) {
+    var value = root.detailObject()
+    var provenance = value.provenance && typeof value.provenance === "object" ? value.provenance : ({})
+    if (field === "cve") return value.cve || root.selectedImageReportCve || "unknown"
+    if (field === "advisory") return value.advisory_url || value.url || "unknown"
+    if (field === "maintainer") return value.maintainer || provenance.maintainer || "unknown"
+    if (field === "upstream") return value.upstream_url || provenance.upstream_url || "unknown"
+    if (field === "repository") return value.repository_url || provenance.repository_url || value.repository || "unknown"
+    if (field === "repositoryUrl") return value.repository_url || provenance.repository_url || "unknown"
+    return "unknown"
+  }
+
+  function detailLink(field) {
+    if (field === "cve") return "https://nvd.nist.gov/vuln/" + encodeURIComponent(root.detailValue("cve"))
+    if (field === "advisory") return root.detailValue("advisory")
+    if (field === "maintainer") return root.detailValue("upstream")
+    return root.detailValue("repositoryUrl")
+  }
+
+  function openDetailLink(url) {
+    if (!url || url === "unknown" || !url.startsWith("https://") || /\s/.test(url)) {
+      root.imageReportError = "Only validated HTTPS links can be opened."
+      root.detailStatus = "failed"
+      return
+    }
+    root.detailBrowserUrl = url
+    browserOpenProcess.running = false
+    browserOpenProcess.running = true
   }
 
   function refreshImageReport() {
@@ -519,7 +560,7 @@ Panel {
       Flickable {
         anchors.fill: parent
         anchors.margins: Style.space(16)
-        anchors.bottomMargin: Style.space(56)
+        anchors.bottomMargin: Style.space(150)
         contentWidth: width
         contentHeight: detailText.implicitHeight
         clip: true
@@ -533,6 +574,65 @@ Panel {
           font.family: "monospace"
           font.pixelSize: Style.font.bodySmall
           wrapMode: Text.WordWrap
+        }
+      }
+
+      Column {
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.leftMargin: Style.space(16)
+        anchors.rightMargin: Style.space(16)
+        anchors.bottomMargin: Style.space(56)
+        spacing: Style.space(4)
+
+        Text {
+          width: parent.width
+          text: strings.t("action.cve").arg(root.detailValue("cve"))
+          textFormat: Text.PlainText
+          color: root.lcarsGreen
+          font.family: "monospace"
+          font.pixelSize: Style.font.bodySmall
+          MouseArea {
+            anchors.fill: parent
+            onClicked: root.openDetailLink(root.detailLink("cve"))
+          }
+        }
+        Text {
+          width: parent.width
+          text: strings.t("action.advisory").arg(root.detailValue("advisory"))
+          textFormat: Text.PlainText
+          color: root.lcarsBlue
+          font.family: "monospace"
+          font.pixelSize: Style.font.bodySmall
+          MouseArea {
+            anchors.fill: parent
+            onClicked: root.openDetailLink(root.detailLink("advisory"))
+          }
+        }
+        Text {
+          width: parent.width
+          text: strings.t("action.maintainer").arg(root.detailValue("maintainer"))
+          textFormat: Text.PlainText
+          color: root.lcarsAmber
+          font.family: "monospace"
+          font.pixelSize: Style.font.bodySmall
+          MouseArea {
+            anchors.fill: parent
+            onClicked: root.openDetailLink(root.detailLink("maintainer"))
+          }
+        }
+        Text {
+          width: parent.width
+          text: strings.t("action.repository").arg(root.detailValue("repository"))
+          textFormat: Text.PlainText
+          color: root.lcarsPurple
+          font.family: "monospace"
+          font.pixelSize: Style.font.bodySmall
+          MouseArea {
+            anchors.fill: parent
+            onClicked: root.openDetailLink(root.detailLink("repository"))
+          }
         }
       }
 
@@ -590,6 +690,22 @@ Panel {
         root.currentImageReportLines = []
       }
       root.notifyReportStatus()
+    }
+  }
+
+  Process {
+    id: browserOpenProcess
+    command: ["nanoswarm", "open-browser", root.detailBrowserUrl]
+    stderr: StdioCollector {
+      id: browserOpenError
+      waitForEnd: true
+      onStreamFinished: root.imageReportError = text.trim()
+    }
+    onExited: function(exitCode) {
+      if (exitCode !== 0) {
+        root.detailStatus = "failed"
+        if (root.imageReportError === "") root.imageReportError = "Browser opener failed."
+      }
     }
   }
 

@@ -68,11 +68,13 @@ mod tests {
                 name: "example.omarchy.plugin".into(),
                 version: "1.0.0".into(),
                 source: "omarchy".into(),
+                ..Default::default()
             },
             Package {
                 name: "example.unknown.plugin".into(),
                 version: "unknown".into(),
                 source: "omarchy".into(),
+                ..Default::default()
             },
         ];
         let arch = vec![
@@ -80,11 +82,13 @@ mod tests {
                 name: "example-arch-package".into(),
                 version: "1.2-1".into(),
                 source: "arch".into(),
+                ..Default::default()
             },
             Package {
                 name: "example.omarchy.plugin".into(),
                 version: "1.0.0".into(),
                 source: "omarchy".into(),
+                ..Default::default()
             },
         ];
         let inventory = package_inventory(&omarchy, &arch);
