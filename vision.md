@@ -22,7 +22,8 @@ The vision is readable installed-artifact triage, explicit provenance and remedi
 
 - Scan Omarchy/AUR and Arch packages through `scan-omarchy-packages` and `scan-arch-packages`; use the per-view buttons in `Panel.qml` and the `scanner_buttons_gherkin` scenarios for issue #38.
 - Inspect local Docker images with `scan-local-images` and `docker-cve-report.json`; aggregate them in `rust/src/guard.rs` with `nanoswarm guard-status` and `guard_icon_gherkin` for the aggregated icon in issue #39.
-- Read common Omarchy, Arch, and Linux configuration files with `scan-hardening`; report open ports and missing hardening controls without modifying them.
+- Read common Omarchy, Arch, and Linux configuration files with `scan-hardening`; report open ports and missing hardening controls without modifying them. Configuration and ports share the hardening report for issue #46.
+- Scan all six views from the global **Scan all views** button with `nanoswarm scan-all-views`; see `rust/src/all_views.rs` and `all_view_scanning_gherkin` for issue #46.
 - Aggregate normalized package, image, configuration, kernel, and port reports with `nanoswarm dashboard-status` and `rust/src/dashboard.rs` for the unified dashboard in issue #21 and `triage_dashboard_gherkin`.
 - Collect running and installed kernel metadata with `kernel-inventory` and `kernel-view-scan`; see `rust/src/kernel.rs` and `kernel_scanning_gherkin`.
 
@@ -53,7 +54,7 @@ The vision is readable installed-artifact triage, explicit provenance and remedi
 
 ### Commands, issues, and tests
 
-- `README.md` links package views (#38), the guard icon (#39), the unified dashboard (#21), agent-assisted findings (#22), provenance (#23), and validation (#5) to source files, CLI commands, and test targets.
+- `README.md` links package views (#38), per-view and global scanning (#46), the guard icon (#39), the unified dashboard (#21), agent-assisted findings (#22), provenance (#23), and validation (#5) to source files, CLI commands, and test targets.
 - `hooks/pr-preflight.sh` runs the complete Rust, QML, plugin, packaging, installation, and hook validation suite.
 - GitHub Actions runners and workflows are never run.
 

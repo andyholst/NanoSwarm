@@ -20,6 +20,7 @@ const GHERKIN_TESTS: &[&str] = &[
     "documentation_vision_gherkin",
     "triage_dashboard_gherkin",
     "agent_assistance_gherkin",
+    "all_view_scanning_gherkin",
     "refactor_gherkin",
     "worktree_cleanup_gherkin",
     "runtime_boundary_gherkin",

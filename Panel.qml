@@ -48,6 +48,9 @@ Panel {
   property string packageReportStatus: "unavailable"
   property string packageReportError: ""
   property bool packageScanRunning: false
+  property bool hardeningScanRunning: false
+  property bool allViewsScanRunning: false
+  property string allViewsError: ""
   property var packageReportLines: []
   property var dashboardEntries: []
   property string dashboardSummary: ""
@@ -193,7 +196,7 @@ Panel {
   }
 
   function scanPackageView() {
-    if (!root.isPackageView(root.sections[root.selectedIndex]) || root.packageScanRunning) return
+    if (!root.isPackageView(root.sections[root.selectedIndex]) || root.packageScanRunning || root.hardeningScanRunning || root.allViewsScanRunning || root.cveReportsGenerating) return
     root.packageScanRunning = true
     root.packageReportStatus = "scanning"
     root.packageReportError = ""
@@ -203,6 +206,18 @@ Panel {
     root.dashboardError = ""
     packageScanProcess.running = false
     packageScanProcess.running = true
+  }
+
+  function scanHardeningView() {
+    var section = root.sections[root.selectedIndex]
+    if ((section !== "configuration" && section !== "ports") || root.hardeningScanRunning || root.allViewsScanRunning || root.packageScanRunning || root.cveReportsGenerating) return
+    root.hardeningScanRunning = true
+    root.dashboardEntries = []
+    root.dashboardSummary = strings.t("status.scanning")
+    root.dashboardError = ""
+    root.allViewsError = ""
+    hardeningScanProcess.running = false
+    hardeningScanProcess.running = true
   }
 
   function severityColor(line) {
@@ -313,7 +328,7 @@ Panel {
   }
 
   function generateCveReports() {
-    if (root.cveReportsGenerating) return
+    if (root.cveReportsGenerating || root.packageScanRunning || root.hardeningScanRunning || root.allViewsScanRunning) return
     root.cveReportsGenerating = true
     root.imageReportError = ""
     root.reportStatus = "generating"
@@ -322,6 +337,17 @@ Panel {
     root.dashboardError = ""
     cveReportGenerationProcess.running = false
     cveReportGenerationProcess.running = true
+  }
+
+  function scanAllViews() {
+    if (root.allViewsScanRunning || root.packageScanRunning || root.hardeningScanRunning || root.cveReportsGenerating) return
+    root.allViewsScanRunning = true
+    root.allViewsError = ""
+    root.dashboardEntries = []
+    root.dashboardSummary = strings.t("status.scanning")
+    root.dashboardError = ""
+    allViewsScanProcess.running = false
+    allViewsScanProcess.running = true
   }
 
   onSelectedIndexChanged: function() {
@@ -433,6 +459,31 @@ Panel {
               color: "#050810"
               font.family: "monospace"
               font.pixelSize: Style.font.body
+            }
+          }
+
+          Rectangle {
+            anchors.left: parent.left
+            anchors.bottom: parent.bottom
+            anchors.leftMargin: Style.space(16)
+            anchors.bottomMargin: Style.space(12)
+            width: Style.space(150)
+            height: Style.space(24)
+            radius: Style.space(12)
+            color: root.allViewsScanRunning ? root.lcarsAmber : root.lcarsBlue
+
+            Text {
+              anchors.centerIn: parent
+              text: root.allViewsScanRunning ? strings.t("status.scanning") : strings.t("scan.all")
+              textFormat: Text.PlainText
+              color: "#050810"
+              font.family: "monospace"
+              font.pixelSize: Style.font.bodySmall
+            }
+
+            MouseArea {
+              anchors.fill: parent
+              onClicked: root.scanAllViews()
             }
           }
         }
@@ -559,12 +610,38 @@ Panel {
               width: Style.space(220)
               height: Style.space(36)
               radius: Style.space(12)
+              color: root.hardeningScanRunning ? root.lcarsAmber : root.lcarsBlue
+              visible: root.sections[root.selectedIndex] === "configuration" || root.sections[root.selectedIndex] === "ports"
+
+              Text {
+                anchors.centerIn: parent
+                text: root.hardeningScanRunning ? strings.t("report.generating") : strings.t("scan." + root.sections[root.selectedIndex])
+                textFormat: Text.PlainText
+                color: "#050810"
+                font.family: "monospace"
+                font.pixelSize: Style.font.body
+              }
+
+              MouseArea {
+                anchors.fill: parent
+                onClicked: root.scanHardeningView()
+              }
+            }
+
+            Rectangle {
+              anchors.right: parent.right
+              anchors.top: parent.top
+              anchors.rightMargin: Style.space(16)
+              anchors.topMargin: Style.space(16)
+              width: Style.space(220)
+              height: Style.space(36)
+              radius: Style.space(12)
               color: root.cveReportsGenerating ? root.lcarsAmber : root.lcarsBlue
               visible: root.sections[root.selectedIndex] === "docker"
 
               Text {
                 anchors.centerIn: parent
-                text: root.cveReportsGenerating ? strings.t("report.generating") : strings.t("report.generate")
+                text: root.cveReportsGenerating ? strings.t("report.generating") : strings.t("scan.docker")
                 textFormat: Text.PlainText
                 color: "#050810"
                 font.family: "monospace"
@@ -712,7 +789,7 @@ Panel {
             Text {
               x: Style.space(16)
               y: Style.space(80)
-              text: root.dashboardSummary + (root.dashboardError ? "\n" + root.dashboardError : "")
+              text: root.dashboardSummary + (root.dashboardError ? "\n" + root.dashboardError : "") + (root.allViewsError ? "\n" + root.allViewsError : "")
               textFormat: Text.PlainText
               color: root.contentForeground
               wrapMode: Text.WordWrap
@@ -1021,6 +1098,67 @@ Panel {
     id: reportNotificationProcess
     command: ["omarchy-notification-send", "NanoSwarm", root.neutralizeText(root.currentImageReport)]
     running: false
+  }
+
+  Process {
+    id: hardeningScanProcess
+    command: ["nanoswarm", "scan-hardening", root.reportDirectory() + "/configuration-cve-report.json"]
+    stderr: StdioCollector {
+      id: hardeningScanError
+      waitForEnd: true
+      onStreamFinished: {
+        var value = text.trim()
+        root.dashboardError = value.length > 200 ? value.substring(value.length - 200) : value
+      }
+    }
+    onExited: function(exitCode) {
+      root.hardeningScanRunning = false
+      if (exitCode === 0) {
+        root.dashboardError = ""
+        root.refreshDashboard()
+        root.refreshGuardStatus()
+      } else {
+        root.dashboardEntries = []
+        root.dashboardSummary = strings.t("status.unavailable")
+        if (root.dashboardError === "") root.dashboardError = strings.t("status.scanFailed")
+      }
+    }
+  }
+
+  Process {
+    id: allViewsScanProcess
+    command: ["nanoswarm", "scan-all-views", root.reportDirectory()]
+    stdout: StdioCollector {
+      id: allViewsOutput
+      waitForEnd: true
+      onStreamFinished: {
+        try {
+          var value = JSON.parse(text)
+          var views = Array.isArray(value.views) ? value.views : []
+          var unavailable = views.filter(function(view) { return view.status === "unavailable" || view.coverage === "unavailable" })
+          root.allViewsError = unavailable.length
+            ? "Unavailable views: " + unavailable.map(function(view) { return view.id }).join(", ")
+            : ""
+        } catch (error) {
+          root.allViewsError = "Global scan result is unavailable."
+        }
+      }
+    }
+    stderr: StdioCollector {
+      id: allViewsErrorOutput
+      waitForEnd: true
+      onStreamFinished: {
+        var value = text.trim()
+        root.allViewsError = value.length > 200 ? value.substring(value.length - 200) : value
+      }
+    }
+    onExited: function(exitCode) {
+      root.allViewsScanRunning = false
+      if (exitCode !== 0 && root.allViewsError === "") root.allViewsError = strings.t("status.scanFailed")
+      root.refreshDashboard()
+      if (root.sections[root.selectedIndex] === "docker") root.refreshImageReport()
+      root.refreshGuardStatus()
+    }
   }
 
   Process {

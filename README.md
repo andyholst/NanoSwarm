@@ -19,6 +19,7 @@ The vision is readable installed-artifact triage, explicit provenance and remedi
 ### Behavior, sources, commands, and tests
 
 - Package views: `Panel.qml`, `rust/src/packages.rs`, and `rust/src/kernel.rs`; commands `scan-omarchy-packages`, `scan-arch-packages`, `kernel-view-scan`, and `package-status`; tests `scanner_buttons_gherkin` and `package_inventory_gherkin`; issue #38.
+- Per-view and global scanning: `rust/src/all_views.rs`, `nanoswarm scan-all-views`, and `all_view_scanning_gherkin`; issue #46.
 - Aggregated guard: `rust/src/guard.rs`, `guard-status`, and `guard_icon_gherkin`; issue #39.
 - Unified triage dashboard: `Panel.qml`, `rust/src/dashboard.rs`, `nanoswarm dashboard-status`, and `triage_dashboard_gherkin`; issue #21.
 - Agent-assisted finding explanation: `rust/src/agent.rs`, `nanoswarm agent-finding-prompt`, `nanoswarm agent-finding`, and `agent_assistance_gherkin`; issue #22.
@@ -114,6 +115,16 @@ nanoswarm match-package-advisories arch \
 ```
 
 This command reads package metadata and local advisory JSON directly in Rust. Arch and OSV matches use package-manager version semantics; NVD enriches matching CVE identifiers with severity and URLs. NVD package-version matching is explicitly unavailable because NVD records do not provide those ranges. Source failures and uncovered packages are reported rather than treated as safe.
+
+## All-view scanning
+
+Every one of the six views has an explicit read-only scan button: Omarchy/AUR, Arch packages, kernel packages, configuration, Docker images, and open ports. The global **Scan all views** button invokes `nanoswarm scan-all-views REPORT_DIR` directly through the installed pinned CLI, without Make/Dagger application runtime or a second Quickshell process.
+
+```sh
+nanoswarm scan-all-views ~/.local/share/nanoswarm/reports
+```
+
+The command scans all six views and writes the normalized reports plus `all-views-status.json`. Configuration and ports share `configuration-cve-report.json`; ports is derived without another ports scan. The summary preserves per-view scan and coverage states, including `uncovered`, `unavailable`, and `partial`, so failed or incomplete evidence is not presented as safe. External submissions remain disabled and require explicit per-report confirmation under #9. See `all_view_scanning_gherkin` and `hooks/pr-preflight.sh`.
 
 ## Configuration and listening-port checks
 

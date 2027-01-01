@@ -5,6 +5,7 @@
 
 mod advisories;
 mod agent;
+mod all_views;
 mod dashboard;
 mod guard;
 mod hardening;
@@ -218,6 +219,19 @@ async fn main() -> ExitCode {
     if args.len() == 3 && args[0] == "write-local-image-report" {
         match scanner::write_local_image_report(&args[2], &args[1]) {
             Ok(()) => return ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
+    if args.len() == 2 && args[0] == "scan-all-views" {
+        match all_views::scan_all_views(Path::new(&args[1])).await {
+            Ok(report) => {
+                println!("{report}");
+                return ExitCode::SUCCESS;
+            }
             Err(error) => {
                 eprintln!("{error}");
                 return ExitCode::from(1);
@@ -505,7 +519,7 @@ async fn main() -> ExitCode {
         eprintln!(
             "usage: nanoswarm [FILE] | nanoswarm stardate | nanoswarm parse-image-report FILE | \
 nanoswarm write-image-report INPUT_JSON OUTPUT_JSON IMAGE | nanoswarm write-local-image-report IMAGES_DIR OUTPUT_JSON | \
-nanoswarm scan-local-images REPORT_DIR | nanoswarm list-cves FILE | nanoswarm cve-detail FILE INDEX | \
+nanoswarm scan-local-images REPORT_DIR | nanoswarm scan-all-views REPORT_DIR | nanoswarm list-cves FILE | nanoswarm cve-detail FILE INDEX | \
 nanoswarm cve-detail-by-id FILE CVE | nanoswarm cve-live CVE | nanoswarm cve-detail-live FILE INDEX | \
 nanoswarm verify-hotfix SECTION PACKAGE BEFORE_PACKAGES AFTER_PACKAGES TRACKER_JSON OSV_JSON NVD_JSON HOTFIX_VERSION OUTPUT_DIR | \
 nanoswarm scan-hardening OUTPUT_JSON | \
