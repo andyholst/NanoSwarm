@@ -24,7 +24,7 @@ const ACTIONABLE_SCHEMA: &str = "nanoswarm.cve-report.actionable.v1";
 const REPORT_MAX_INPUTS: usize = 8;
 const MAX_ACTIONABLE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_UPSTREAM_LINKS: usize = 16;
-const ALLOWED_SECTIONS: [&str; 4] = ["docker", "arch", "omarchy", "configuration"];
+const ALLOWED_SECTIONS: [&str; 5] = ["docker", "arch", "omarchy", "configuration", "kernel"];
 const GROUP_SEVERITIES: [&str; 5] = ["critical", "high", "medium", "low", "unknown"];
 
 /// Reads a bounded normalized report and rejects malformed or oversized JSON.
@@ -104,6 +104,12 @@ fn upstream_links(finding: &Value) -> Vec<String> {
             }
         }
     }
+    if let Some(url) = finding["upstream_url"].as_str()
+        && valid_advisory_url(url)
+        && !links.iter().any(|existing| existing == url)
+    {
+        links.push(url.to_string());
+    }
     links.truncate(MAX_UPSTREAM_LINKS);
     links.sort();
     links
@@ -167,7 +173,10 @@ fn canonical_finding(section: &str, finding: &Value) -> Value {
     } else {
         "no_public_fix"
     };
-    let provenance_known = repository != "unknown" && digest.starts_with("sha256:");
+    let kernel_provenance_known =
+        section == "kernel" && valid_advisory_url(&optional_text(finding, "upstream_url"));
+    let provenance_known =
+        (repository != "unknown" && digest.starts_with("sha256:")) || kernel_provenance_known;
     let origin_reference = if repository != "unknown" && digest != "unknown" {
         format!("{repository}@{digest}")
     } else {
@@ -178,7 +187,13 @@ fn canonical_finding(section: &str, finding: &Value) -> Value {
         "package": package.clone(),
         "installed_version": installed_version.clone(),
         "artifact": {
-            "type": if section == "docker" { "image" } else { "package-or-config" },
+            "type": if section == "docker" {
+                "image"
+            } else if section == "kernel" {
+                "package"
+            } else {
+                "package-or-config"
+            },
             "section": section,
             "repository": repository.clone(),
             "digest": digest.clone(),

@@ -22,6 +22,7 @@ const GHERKIN_TESTS: &[&str] = &[
     "package_matching_gherkin",
     "configuration_hardening_gherkin",
     "hotfix_rescan_gherkin",
+    "kernel_scanning_gherkin",
     "plugin_security_gherkin",
     "validation_workflow_gherkin",
 ];

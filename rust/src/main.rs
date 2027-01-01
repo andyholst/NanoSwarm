@@ -7,6 +7,7 @@ mod advisories;
 mod hardening;
 mod hotfix;
 mod inventory;
+mod kernel;
 mod local_scan;
 mod packages;
 mod pins;
@@ -300,6 +301,26 @@ async fn main() -> ExitCode {
                 println!("{detail}");
                 return ExitCode::SUCCESS;
             }
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
+    if args.len() == 4 && args[0] == "kernel-inventory" {
+        match kernel::write_kernel_inventory(&args[1], &args[2], &args[3]) {
+            Ok(()) => return ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
+    if args.len() == 6 && args[0] == "kernel-scan" {
+        match kernel::scan_kernel(&args[1], &args[2], &args[3], &args[4], &args[5]) {
+            Ok(()) => return ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("{error}");
                 return ExitCode::from(1);
