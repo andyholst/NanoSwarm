@@ -1,6 +1,6 @@
 //! Aggregates NanoSwarm vulnerability reports into one actionable, grouped report.
 //!
-//! The aggregator preserves normalized Docker and package findings, fills missing
+//! The aggregator preserves normalized Docker, package, and configuration findings, fills missing
 //! provenance fields explicitly, records proposed maintainer submissions without
 //! ever submitting them automatically, and writes the result below the configured
 //! NanoSwarm application storage folder.
@@ -24,7 +24,7 @@ const ACTIONABLE_SCHEMA: &str = "nanoswarm.cve-report.actionable.v1";
 const REPORT_MAX_INPUTS: usize = 8;
 const MAX_ACTIONABLE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_UPSTREAM_LINKS: usize = 16;
-const ALLOWED_SECTIONS: [&str; 3] = ["docker", "arch", "omarchy"];
+const ALLOWED_SECTIONS: [&str; 4] = ["docker", "arch", "omarchy", "configuration"];
 const GROUP_SEVERITIES: [&str; 5] = ["critical", "high", "medium", "low", "unknown"];
 
 /// Reads a bounded normalized report and rejects malformed or oversized JSON.
@@ -206,6 +206,15 @@ fn canonical_finding(section: &str, finding: &Value) -> Value {
             "state": "not_submitted",
         },
     });
+    for (key, value) in [
+        ("path", optional_text(finding, "path")),
+        ("evidence", optional_text(finding, "evidence")),
+        ("remediation", optional_text(finding, "remediation")),
+    ] {
+        if value != "unknown" {
+            canonical[key] = json!(value);
+        }
+    }
     canonical["proposal_maintainer_issue"] = maintainer_issue_proposal(&canonical);
     canonical
 }
@@ -331,7 +340,7 @@ mod tests {
             &docker_input,
             r#"{
               "schema":"nanoswarm.cve-report.v1","section":"docker",
-              "findings":[{"cve":"CVE-2026-0001","package":"openssl","installed_version":"3.0.0","repository":"example/image","digest":"sha256:abc123","layer":"example/base","severity":"HIGH","references":["https://example.test/CVE-2026-0001"],"fix":{"status":"available","fixed_version":"3.0.1"}}],
+              "findings":[{"cve":"CVE-2026-0001","package":"openssl","installed_version":"3.0.0","repository":"example/image","digest":"sha256:abc123","layer":"example/base","severity":"HIGH","references":["https://example.test/CVE-2026-0001"],"path":"/etc/ssh/sshd_config","evidence":"PermitRootLogin yes","remediation":"Set PermitRootLogin no","fix":{"status":"available","fixed_version":"3.0.1"}}],
               "uncovered":[]
             }"#,
         ).unwrap();
@@ -389,6 +398,9 @@ mod tests {
         assert_eq!(high["advisory_url"], "https://example.test/CVE-2026-0001");
         assert_eq!(high["maintainer"], "unknown");
         assert_eq!(high["contribution_channel"], "unknown");
+        assert_eq!(high["path"], "/etc/ssh/sshd_config");
+        assert_eq!(high["evidence"], "PermitRootLogin yes");
+        assert_eq!(high["remediation"], "Set PermitRootLogin no");
         assert_eq!(high["remediation_evidence"]["fixed_version"], "3.0.1");
         assert_eq!(high["submission_policy"]["state"], "not_submitted");
         assert_eq!(

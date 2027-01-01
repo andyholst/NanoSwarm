@@ -20,6 +20,7 @@ const GHERKIN_TESTS: &[&str] = &[
     "dependency_pins_gherkin",
     "package_inventory_gherkin",
     "package_matching_gherkin",
+    "configuration_hardening_gherkin",
     "plugin_security_gherkin",
     "validation_workflow_gherkin",
 ];
