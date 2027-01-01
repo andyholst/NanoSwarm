@@ -105,6 +105,10 @@ nanoswarm write-actionable-report \
 
 The aggregate groups findings by Critical/High/Medium/Low/Unknown and records each finding's affected artifact origin (image repository/digest/layer/configuration or package/version), severity, advisory/upstream links, remediation evidence, fixed version when known, hotfix-rescan verification pending separate tracking, maintainer, contribution channel, and proposal text for a reproducible upstream submission. Missing provenance is explicitly `unknown`; external submissions remain disabled and every proposed filing requires explicit per-report user confirmation. The panel's Agent action uses the same read-only approval boundary instead of applying patches automatically.
 
+## Hotfix rescan verification
+
+Run `nanoswarm verify-hotfix SECTION PACKAGE BEFORE_PACKAGES AFTER_PACKAGES TRACKER_JSON OSV_JSON NVD_JSON HOTFIX_VERSION OUTPUT_DIR`. The before/after package inventories are JSON arrays with `name`, `version`, and `source`, plus optional `repository`, `digest`, `layer`, `maintainer`, and `contribution_channel` provenance. Both snapshots are rescanned with the same current Arch, OSV, and NVD data. The output directory contains `before.json`, `after.json`, `before-actionable.json`, `after-actionable.json`, and `hotfix-rescan.json`. Closure is `verified` only when the exact hotfix version is present, old versions are absent, current Arch/OSV data is available, and the after rescan clears the target findings; otherwise findings remain `open`. The command does not modify packages or images and never submits external reports. Made-up older package fixtures verify that CVEs are found before the hotfix and removed afterward.
+
 ## Usage
 
 Click the swarm icon in the Omarchy bar to open the full-screen system console. The console provides mouse and keyboard navigation across Omarchy packages, Arch packages, configuration files, Docker images, and open ports. The Rust CLI remains available separately. The widget and panel use `Commons.Translations` and the flat JSON catalog in `i18n/en.json`.
