@@ -13,7 +13,7 @@ description: Use when running NanoSwarm tests, linting, Omarchy validation, pack
 - Run `make omarchy-plugin-validation` to validate the manifest and render the plugin preview.
 - Run `make package` to verify the Rust package.
 - Run `make install INSTALL_ROOT=/path/to/install/root` to verify installation into a chosen root.
-- Run `make plugin-test` before pushing a PR to remove/reinstall and enable the plugin, validate and render it, and verify it with `omarchy plugin list --json`.
+- Run `make plugin-test` before creating or updating a PR: completely remove/reinstall and enable the plugin, validate the installed plugin, render it with forced-offscreen `omarchy agent look plugin`, and verify it is enabled with `omarchy plugin list --json`. Unit/source checks or an on-screen preview do not replace this integration test.
 - For every PR, run the complete suite: `make test`, `make lint`, `make omarchy-plugin-validation`, `make package`, `make install INSTALL_ROOT=/path/to/install/root`, `make plugin-test`, and `make hook-check`.
 - Bump the patch version by `0.0.1` in both `rust/Cargo.toml` and `manifest.json` for each PR.
 - Do not push directly to `main` or merge without user approval.

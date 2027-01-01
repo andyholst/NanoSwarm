@@ -21,6 +21,7 @@ BarWidget {
       .replace(/'/g, "&#39;")
   }
 
+  readonly property bool previewMode: moduleName === "preview"
   readonly property bool opened: panelLoader.item ? panelLoader.item.opened === true : false
   readonly property real openPanelIndicatorWidth: button.implicitWidth
   readonly property real openPanelIndicatorHeight: Math.max(Style.space(10), Math.round(Style.bar.iconSlot * 0.55))
@@ -57,7 +58,9 @@ BarWidget {
 
   Loader {
     id: panelLoader
-    active: true
+    // Omarchy's offscreen preview cannot instantiate layer-shell panels.
+    // The real shell uses the plugin module name and loads the panel normally.
+    active: !root.previewMode
     source: Qt.resolvedUrl("Panel.qml")
     visible: false
     onLoaded: {
