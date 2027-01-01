@@ -72,6 +72,10 @@ nanoswarm scan-arch-packages ~/.local/share/nanoswarm/reports/arch-tracker.json 
 nanoswarm scan-omarchy-packages ~/.local/share/nanoswarm/reports/arch-tracker.json ~/.local/share/nanoswarm/reports/omarchy-cve-report.json
 ```
 
+The QML dashboard exposes explicit **Scan Omarchy/AUR**, **Scan Arch packages**, and **Scan kernel packages** buttons in their respective views. Each button invokes the installed pinned `nanoswarm` CLI directly, without Docker images or Make/Dagger application runtime. The kernel button runs `nanoswarm kernel-view-scan REPORT_DIR`, which reuses kernel inventory and scanning and writes `kernel-inventory.json`, `kernel-cve.json`, and `kernel-actionable.json` under the report directory.
+
+Run `nanoswarm package-status REPORT_JSON` to read a normalized report without modifying it. Its JSON status is explicitly `vulnerable`, `uncovered`, `unavailable`, or `no-known-vulnerability`; missing, malformed, uncovered, and unavailable evidence is never presented as safe. The dashboard uses the same status command to list findings and uncovered entries in each package view.
+
 To combine local Arch, OSV, and NVD JSON data, run:
 
 ```sh

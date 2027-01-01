@@ -79,7 +79,7 @@ fn omarchy_first_order(world: &mut PackageInventoryWorld) {
             .contains("omarchy_packages.iter().chain(arch_packages)")
     );
     assert!(world.panel.contains(
-        "readonly property var sections: [\"omarchy\", \"arch\", \"configuration\", \"docker\", \"ports\"]"
+        "readonly property var sections: [\"omarchy\", \"arch\", \"kernel\", \"configuration\", \"docker\", \"ports\"]"
     ));
     assert!(world.main.contains("args[0] == \"inventory\""));
 }

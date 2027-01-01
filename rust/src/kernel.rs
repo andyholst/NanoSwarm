@@ -421,6 +421,30 @@ pub fn scan_kernel(
     )
 }
 
+/// Collects kernel metadata and writes a kernel CVE report in one read-only view scan.
+///
+/// The report directory is the only output location. Host kernel and pacman inputs are read,
+/// while unavailable tracker, OSV, or NVD inputs remain explicit in the generated report.
+pub fn scan_kernel_view(report_dir: &str) -> Result<()> {
+    let output = Path::new(report_dir);
+    let inventory = output.join("kernel-inventory.json");
+    let tracker = output.join("arch-tracker.json");
+    let osv = output.join("osv.json");
+    let nvd = output.join("nvd.json");
+    write_kernel_inventory(
+        "/proc/sys/kernel/osrelease",
+        "/var/lib/pacman/local",
+        inventory.to_str().unwrap(),
+    )?;
+    scan_kernel(
+        inventory.to_str().unwrap(),
+        tracker.to_str().unwrap(),
+        osv.to_str().unwrap(),
+        nvd.to_str().unwrap(),
+        report_dir,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
