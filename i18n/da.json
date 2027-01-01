@@ -21,5 +21,9 @@
   "detail.failed": "CVE-detaljer mislykkedes: %1",
   "status.unavailable": "utilgængelig",
   "action.agent": "Agent",
+  "action.cve": "CVE %1",
+  "action.advisory": "Advisory %1",
+  "action.maintainer": "Vedligeholder / upstream %1",
+  "action.repository": "Repository %1",
   "action.close": "Luk"
 }

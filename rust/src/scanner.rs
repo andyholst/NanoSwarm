@@ -1,6 +1,9 @@
-//! Trivy Docker image scanning and JSON finding parsing.
+//! Trivy Docker image scanning and JSON finding parsing, including layer and SBOM provenance.
 
-use crate::Severity;
+use crate::{
+    Severity,
+    provenance::{Provenance, image_provenance, valid_https_url},
+};
 use serde_json::{Value, json};
 
 /// A vulnerability finding produced by a read-only image scan.
@@ -17,6 +20,7 @@ pub struct ImageFinding {
     pub fixed_version: Option<String>,
     pub references: Vec<String>,
     pub source: String,
+    pub provenance: Provenance,
 }
 
 /// Returns repository and digest metadata, using explicit unknown values when unavailable.
@@ -85,11 +89,17 @@ pub fn parse_trivy_json(image: &str, json: &str) -> Result<Vec<ImageFinding>, St
                         .collect()
                 })
                 .unwrap_or_default();
+            let layer = vulnerability
+                .get("Layer")
+                .and_then(Value::as_str)
+                .unwrap_or(target)
+                .to_string();
+            let provenance = image_provenance(result, vulnerability);
             findings.push(ImageFinding {
                 image: target.to_string(),
                 repository: repository.clone(),
                 digest: digest.clone(),
-                layer: target.to_string(),
+                layer,
                 package,
                 installed_version,
                 cve: cve.to_string(),
@@ -97,6 +107,7 @@ pub fn parse_trivy_json(image: &str, json: &str) -> Result<Vec<ImageFinding>, St
                 fixed_version,
                 references,
                 source: "trivy".into(),
+                provenance,
             });
         }
     }
@@ -135,9 +146,12 @@ pub fn normalized_image_report(image: &str, findings: &[ImageFinding]) -> Value 
             } else {
                 "known"
             };
+            let provenance = finding.provenance.normalized();
+            let provenance_json = provenance.to_json();
             let advisory_url = finding
                 .references
-                .first()
+                .iter()
+                .find(|url| valid_https_url(url))
                 .cloned()
                 .unwrap_or_else(|| format!("https://nvd.nist.gov/vuln/{}", finding.cve));
             json!({
@@ -148,7 +162,12 @@ pub fn normalized_image_report(image: &str, findings: &[ImageFinding]) -> Value 
                 "digest": finding.digest,
                 "layer": finding.layer,
                 "provenance_status": provenance_status,
-                "maintainer": "unknown",
+                "provenance": provenance_json,
+                "maintainer": provenance.maintainer.clone(),
+                "upstream_url": provenance.upstream_url.clone(),
+                "repository_url": provenance.repository_url.clone(),
+                "contribution_channel": provenance.contribution_channel.clone(),
+                "sbom_provenance": provenance.sbom_provenance.clone(),
                 "advisory_url": advisory_url,
                 "severity": format!("{:?}", finding.severity).to_ascii_lowercase(),
                 "status": "affected",

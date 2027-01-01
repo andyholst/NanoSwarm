@@ -119,6 +119,8 @@ The Rust backend keeps package, Docker, configuration, port, kernel, and hotfix-
 
 ## Usage
 
+`kernel-inventory` and `kernel-scan` provide read-only running-kernel and installed-kernel-package collection. `open-browser HTTPS_URL` opens only validated HTTPS links through the digest-pinned `/usr/bin/xdg-open`; malformed, non-HTTPS, and credential-bearing URLs are rejected. Vulnerability detail views expose labeled CVE, advisory, maintainer/upstream, and repository actions as plain text. Pacman and plugin manifests provide best-effort maintainer, upstream, repository, contribution, and SBOM provenance; missing metadata remains explicitly `unknown`.
+
 Click the swarm icon in the Omarchy bar to open the full-screen system console. The console provides mouse and keyboard navigation across Omarchy packages, Arch packages, configuration files, Docker images, and open ports. The Rust CLI remains available separately. The widget and panel use `Commons.Translations` and the flat JSON catalog in `i18n/en.json`.
 
 ## Agent integration hook

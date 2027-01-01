@@ -114,7 +114,8 @@ fn docker_findings_have_metadata(world: &mut DockerHardeningWorld) {
 fn docker_metadata_is_explicit(world: &mut DockerHardeningWorld) {
     assert!(world.scanner.contains("fn image_metadata"));
     assert!(world.scanner.contains("\"provenance_status\""));
-    assert!(world.scanner.contains("\"maintainer\": \"unknown\""));
+    assert!(world.scanner.contains("\"provenance\""));
+    assert!(world.scanner.contains("\"maintainer\""));
     assert!(world.scanner.contains("\"advisory_url\""));
     assert!(
         world

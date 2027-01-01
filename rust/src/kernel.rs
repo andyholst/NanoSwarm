@@ -3,6 +3,7 @@
 use crate::{
     advisories::{AdvisoryInputs, match_advisories, read_json},
     packages::{MAX_JSON_BYTES, MAX_STRING_CHARS, Package, parse_arch_tracker},
+    provenance::Provenance,
     reporting,
 };
 use eyre::{Result, eyre};
@@ -154,6 +155,18 @@ pub fn build_kernel_cve_report(
                 name: package.name.clone(),
                 version: package.version.clone(),
                 source: package.source.clone(),
+                provenance: Provenance {
+                    maintainer: package.maintainer.clone(),
+                    upstream_url: package.upstream_url.clone(),
+                    repository_url: if package.source == "arch" {
+                        format!("https://archlinux.org/packages/?q={}", package.name)
+                    } else {
+                        "unknown".into()
+                    },
+                    contribution_channel: package.contribution_channel.clone(),
+                    sbom_provenance: "unknown".into(),
+                    ..Provenance::default()
+                },
             })
             .collect(),
         arch_advisories: inputs.arch_advisories.clone(),

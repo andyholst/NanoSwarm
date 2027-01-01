@@ -475,11 +475,13 @@ mod tests {
                 name: "openssl".into(),
                 version: "3.0.0-1".into(),
                 source: "arch".into(),
+                ..Default::default()
             },
             Package {
                 name: "zlib".into(),
                 version: "1.2-1".into(),
                 source: "arch".into(),
+                ..Default::default()
             },
         ];
         let advisories = vec![
@@ -535,11 +537,13 @@ mod tests {
                 name: "example.plugin".into(),
                 version: "1.0.0".into(),
                 source: "omarchy".into(),
+                ..Default::default()
             },
             Package {
                 name: "openssl".into(),
                 version: "3.0.0-1".into(),
                 source: "arch".into(),
+                ..Default::default()
             },
         ];
         let osv_records = vec![
@@ -606,6 +610,7 @@ mod tests {
             name: "openssl".into(),
             version: "3.0.0-1".into(),
             source: "arch".into(),
+            ..Default::default()
         }];
         let mut unavailable_sources = BTreeMap::new();
         unavailable_sources.insert("OSV".into(), "missing OSV fixture".into());
