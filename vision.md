@@ -41,6 +41,7 @@ The vision is readable installed-artifact triage, explicit provenance and remedi
 - Search the proper maintainer channel before filing anything; patch only when safe and approved.
 - Test a hotfix and rescan before/after evidence; a merged PR alone is not proof of closure.
 - Never file maintainer issues, PRs, or comments automatically or publicly without per-report confirmation, as required by issue #9.
+- Generate finding-specific agent prompts with `nanoswarm agent-finding-prompt` and invoke them only through explicit user action with `nanoswarm agent-finding`; see `rust/src/agent.rs` and `agent_assistance_gherkin` for issue #22. Hotfix closure remains subject to before/after rescan evidence under #14.
 
 ## Implementation and documentation map
 
@@ -52,7 +53,7 @@ The vision is readable installed-artifact triage, explicit provenance and remedi
 
 ### Commands, issues, and tests
 
-- `README.md` links package views (#38), the guard icon (#39), the unified dashboard (#21), provenance (#23), and validation (#5) to source files, CLI commands, and test targets.
+- `README.md` links package views (#38), the guard icon (#39), the unified dashboard (#21), agent-assisted findings (#22), provenance (#23), and validation (#5) to source files, CLI commands, and test targets.
 - `hooks/pr-preflight.sh` runs the complete Rust, QML, plugin, packaging, installation, and hook validation suite.
 - GitHub Actions runners and workflows are never run.
 

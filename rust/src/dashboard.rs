@@ -5,8 +5,8 @@
 //! provenance, remediation evidence, and unavailable coverage states.
 
 use crate::{
-    packages::MAX_JSON_BYTES,
-    reporting::{build_actionable_report, read_normalized_report},
+    packages::{MAX_JSON_BYTES, valid_cve_identifier},
+    reporting::{canonical_finding, read_normalized_report},
     view_status,
 };
 use serde_json::{Value, json};
@@ -199,22 +199,40 @@ fn section_dashboard(section: &str, label: &str, path: &Path) -> Value {
         Ok(report) => report,
         Err(error) => return unavailable_section(section, label, path, &error.to_string()),
     };
-    let actionable = match build_actionable_report(&[path.to_path_buf()]) {
-        Ok(report) => report,
-        Err(error) => return unavailable_section(section, label, path, &error.to_string()),
+    let findings = match report["findings"].as_array() {
+        Some(findings) => findings,
+        None => {
+            return unavailable_section(section, label, path, "report has no findings array");
+        }
     };
     let status = view_status::package_status(path);
     let mut entries = Vec::new();
-    for group in actionable["groups"].as_array().into_iter().flatten() {
-        for finding in group["findings"].as_array().into_iter().flatten() {
-            let mut entry = finding.clone();
-            entry["dashboard_status"] = json!("vulnerable");
-            entry["line"] = json!(entry_line(&entry, "vulnerable"));
-            entry["detail"] = json!(finding_detail(&entry, path));
-            entries.push(entry);
+    for (index, finding) in findings.iter().enumerate() {
+        let cve = finding["cve"].as_str().unwrap_or_default();
+        if !valid_cve_identifier(cve) {
+            return unavailable_section(
+                section,
+                label,
+                path,
+                "report contains an invalid CVE identifier",
+            );
         }
+        let mut entry = canonical_finding(section, finding);
+        entry["dashboard_status"] = json!("vulnerable");
+        entry["finding_index"] = json!(index);
+        entry["report_path"] = json!(bounded(&path.to_string_lossy()));
+        entry["section"] = json!(section);
+        entry["line"] = json!(entry_line(&entry, "vulnerable"));
+        entry["detail"] = json!(finding_detail(&entry, path));
+        entries.push(entry);
     }
     add_coverage_entries(&report, path, &mut entries);
+    for entry in &mut entries {
+        if entry["report_path"].is_null() {
+            entry["report_path"] = json!(bounded(&path.to_string_lossy()));
+            entry["section"] = json!(section);
+        }
+    }
     entries.sort_by_key(|entry| {
         let severity = entry["severity"].as_str().unwrap_or("unknown");
         let rank = match severity {
@@ -237,13 +255,12 @@ fn section_dashboard(section: &str, label: &str, path: &Path) -> Value {
             })
         })
         .collect();
-    let highest = actionable["groups"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|group| group["count"].as_u64().unwrap_or(0) > 0)
-        .and_then(|group| group["severity"].as_str())
-        .unwrap_or("none");
+    let highest = entries
+        .iter()
+        .filter(|entry| entry["dashboard_status"].as_str() == Some("vulnerable"))
+        .map(|entry| text(entry, "severity"))
+        .next()
+        .unwrap_or_else(|| "none".into());
     let finding_count = status["findings"].as_u64().unwrap_or(0);
     let uncovered = status["uncovered"].as_u64().unwrap_or(0);
     let unavailable = status["unavailable"].as_u64().unwrap_or(0);

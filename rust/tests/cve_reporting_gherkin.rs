@@ -99,11 +99,11 @@ fn confirmation_required(world: &mut CveReportingWorld) {
             .contains("without explicit per-report user confirmation")
     );
     assert!(!world.reporting.contains("Command::new(\"gh\")"));
-    assert!(world.panel.contains("Analyze this NanoSwarm CVE read-only"));
+    assert!(world.panel.contains("\"nanoswarm\", \"agent-finding\""));
     assert!(
         world
-            .panel
-            .contains("explicit per-report user confirmation")
+            .readme
+            .contains("External submissions require explicit per-report approval under #9")
     );
     assert!(!world.panel.contains("Apply the appropriate patch"));
 }
