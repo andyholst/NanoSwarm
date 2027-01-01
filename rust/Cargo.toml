@@ -1,6 +1,6 @@
 [package]
 name = "nanoswarm"
-version = "0.0.16"
+version = "0.0.17"
 edition = "2024"
 description = "NanoSwarm Rust vulnerability-triage backend"
 license = "MIT"
@@ -97,4 +97,8 @@ harness = false
 
 [[test]]
 name = "guard_icon_gherkin"
+harness = false
+
+[[test]]
+name = "scanner_buttons_gherkin"
 harness = false

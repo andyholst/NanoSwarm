@@ -16,6 +16,7 @@ const GHERKIN_TESTS: &[&str] = &[
     "cve_reporting_gherkin",
     "provenance_links_gherkin",
     "guard_icon_gherkin",
+    "scanner_buttons_gherkin",
     "refactor_gherkin",
     "worktree_cleanup_gherkin",
     "runtime_boundary_gherkin",

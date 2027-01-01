@@ -16,6 +16,7 @@ Panel {
   function open() {
     root.controller.show()
     root.refreshGuardStatus()
+    if (root.isPackageView(root.sections[root.selectedIndex])) root.refreshPackageReport()
     stardateProcess.running = false
     stardateProcess.running = true
   }
@@ -43,6 +44,19 @@ Panel {
     return "#8ec9ff"
   }
   readonly property string guardTooltip: strings.t("guard." + guardStatus)
+  property string packageReportStatus: "unavailable"
+  property string packageReportError: ""
+  property bool packageScanRunning: false
+  property var packageReportLines: []
+  readonly property string currentPackageStatus: {
+    if (packageReportStatus === "unavailable" && packageReportError) return packageReportError
+    if (packageReportStatus === "scanning") return strings.t("status.scanning")
+    if (packageReportStatus === "vulnerable") return strings.t("status.vulnerable")
+    if (packageReportStatus === "uncovered") return strings.t("status.uncovered")
+    if (packageReportStatus === "no-known-vulnerability") return strings.t("status.noKnownVulnerability")
+    return strings.t("status.unavailable")
+  }
+  readonly property var sections: ["omarchy", "arch", "kernel", "configuration", "docker", "ports"]
   readonly property string currentImageReport: {
     if (reportStatus === "generating") return strings.t("report.generating")
     if (reportStatus === "generated") return strings.t("report.generated")
@@ -66,7 +80,6 @@ Panel {
   }
   property string imageReportError: ""
   property bool cveReportsGenerating: false
-  readonly property var sections: ["omarchy", "arch", "configuration", "docker", "ports"]
   readonly property var stars: [
     {x: 0.06, y: 0.10}, {x: 0.18, y: 0.24}, {x: 0.31, y: 0.08},
     {x: 0.46, y: 0.18}, {x: 0.62, y: 0.06}, {x: 0.78, y: 0.22},
@@ -125,6 +138,46 @@ Panel {
 
   function imageReportPath() {
     return root.reportDirectory() + "/docker-cve-report.json"
+  }
+
+  function isPackageView(section) {
+    return ["omarchy", "arch", "kernel"].indexOf(section) >= 0
+  }
+
+  function packageReportPath() {
+    var section = root.sections[root.selectedIndex]
+    if (section === "omarchy") return root.reportDirectory() + "/omarchy-cve-report.json"
+    if (section === "arch") return root.reportDirectory() + "/arch-cve-report.json"
+    if (section === "kernel") return root.reportDirectory() + "/kernel-cve.json"
+    return ""
+  }
+
+  function packageScanCommand() {
+    var section = root.sections[root.selectedIndex]
+    var directory = root.reportDirectory()
+    if (section === "omarchy") return ["nanoswarm", "scan-omarchy-packages", directory + "/arch-tracker.json", directory + "/omarchy-cve-report.json"]
+    if (section === "arch") return ["nanoswarm", "scan-arch-packages", directory + "/arch-tracker.json", directory + "/arch-cve-report.json"]
+    if (section === "kernel") return ["nanoswarm", "kernel-view-scan", directory]
+    return []
+  }
+
+  function refreshPackageReport() {
+    if (!root.isPackageView(root.sections[root.selectedIndex])) return
+    root.packageReportStatus = "unavailable"
+    root.packageReportError = ""
+    root.packageReportLines = []
+    packageStatusProcess.running = false
+    packageStatusProcess.running = true
+  }
+
+  function scanPackageView() {
+    if (!root.isPackageView(root.sections[root.selectedIndex]) || root.packageScanRunning) return
+    root.packageScanRunning = true
+    root.packageReportStatus = "scanning"
+    root.packageReportError = ""
+    root.packageReportLines = []
+    packageScanProcess.running = false
+    packageScanProcess.running = true
   }
 
   function severityColor(line) {
@@ -228,12 +281,14 @@ Panel {
 
   onSelectedIndexChanged: function() {
     if (root.sections[root.selectedIndex] === "docker") root.refreshImageReport()
+    if (root.isPackageView(root.sections[root.selectedIndex])) root.refreshPackageReport()
   }
 
   Component.onCompleted: {
     panel.ensureContent()
     root.refreshGuardStatus()
     if (root.sections[root.selectedIndex] === "docker") root.refreshImageReport()
+    if (root.isPackageView(root.sections[root.selectedIndex])) root.refreshPackageReport()
   }
 
   KeyboardPanel {
@@ -431,6 +486,32 @@ Panel {
               width: Style.space(220)
               height: Style.space(36)
               radius: Style.space(12)
+              color: root.packageScanRunning ? root.lcarsAmber : root.lcarsBlue
+              visible: root.isPackageView(root.sections[root.selectedIndex])
+
+              Text {
+                anchors.centerIn: parent
+                textFormat: Text.PlainText
+                text: root.packageScanRunning ? strings.t("report.generating") : strings.t("scan." + root.sections[root.selectedIndex])
+                color: "#050810"
+                font.family: "monospace"
+                font.pixelSize: Style.font.body
+              }
+
+              MouseArea {
+                anchors.fill: parent
+                onClicked: root.scanPackageView()
+              }
+            }
+
+            Rectangle {
+              anchors.right: parent.right
+              anchors.top: parent.top
+              anchors.rightMargin: Style.space(16)
+              anchors.topMargin: Style.space(16)
+              width: Style.space(220)
+              height: Style.space(36)
+              radius: Style.space(12)
               color: root.cveReportsGenerating ? root.lcarsAmber : root.lcarsBlue
               visible: root.sections[root.selectedIndex] === "docker"
 
@@ -501,9 +582,52 @@ Panel {
             }
 
             Text {
+              anchors.left: parent.left
+              anchors.right: parent.right
+              y: Style.space(56)
+              visible: root.isPackageView(root.sections[root.selectedIndex])
+              text: root.currentPackageStatus
+              textFormat: Text.PlainText
+              color: root.contentForeground
+              wrapMode: Text.WordWrap
+              font.family: "monospace"
+              font.pixelSize: Style.font.body
+            }
+
+            ListView {
+              id: packageReportList
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.top: parent.top
+              anchors.bottom: parent.bottom
+              anchors.leftMargin: Style.space(16)
+              anchors.rightMargin: Style.space(16)
+              anchors.topMargin: Style.space(96)
+              anchors.bottomMargin: Style.space(12)
+              visible: root.isPackageView(root.sections[root.selectedIndex])
+              clip: true
+              model: root.packageReportLines
+              delegate: Item {
+                required property string modelData
+                width: packageReportList.width
+                height: Style.space(36)
+
+                Text {
+                  anchors.fill: parent
+                  textFormat: Text.PlainText
+                  text: modelData
+                  color: root.contentForeground
+                  elide: Text.ElideRight
+                  font.family: "monospace"
+                  font.pixelSize: Style.font.bodySmall
+                }
+              }
+            }
+
+            Text {
               x: Style.space(16)
               y: Style.space(56)
-              visible: root.sections[root.selectedIndex] !== "docker"
+              visible: !root.isPackageView(root.sections[root.selectedIndex]) && root.sections[root.selectedIndex] !== "docker"
               text: strings.t("panel.detail")
               textFormat: Text.PlainText
               color: root.contentForeground
@@ -799,6 +923,63 @@ Panel {
     id: reportNotificationProcess
     command: ["omarchy-notification-send", "NanoSwarm", root.neutralizeText(root.currentImageReport)]
     running: false
+  }
+
+  Process {
+    id: packageScanProcess
+    command: root.packageScanCommand()
+    stderr: StdioCollector {
+      id: packageScanError
+      waitForEnd: true
+      onStreamFinished: {
+        var value = text.trim()
+        root.packageReportError = value.length > 200 ? value.substring(value.length - 200) : value
+      }
+    }
+    onExited: function(exitCode) {
+      root.packageScanRunning = false
+      if (exitCode === 0) {
+        root.packageReportError = ""
+        root.refreshPackageReport()
+        root.refreshGuardStatus()
+      } else {
+        root.packageReportStatus = "unavailable"
+        root.packageReportLines = []
+        if (root.packageReportError === "") root.packageReportError = strings.t("status.scanFailed")
+      }
+    }
+  }
+
+  Process {
+    id: packageStatusProcess
+    command: ["nanoswarm", "package-status", root.packageReportPath()]
+    stdout: StdioCollector {
+      id: packageStatusOutput
+      waitForEnd: true
+      onStreamFinished: {
+        try {
+          var value = JSON.parse(text)
+          var status = String(value.status)
+          if (status === "vulnerable" || status === "uncovered" || status === "unavailable" || status === "no-known-vulnerability") {
+            root.packageReportStatus = status
+            root.packageReportLines = Array.isArray(value.lines) ? value.lines : []
+            root.packageReportError = value.reason ? String(value.reason) : ""
+          } else {
+            root.packageReportStatus = "unavailable"
+            root.packageReportLines = []
+          }
+        } catch (error) {
+          root.packageReportStatus = "unavailable"
+          root.packageReportLines = []
+        }
+      }
+    }
+    onExited: function(exitCode) {
+      if (exitCode !== 0) {
+        root.packageReportStatus = "unavailable"
+        root.packageReportLines = []
+      }
+    }
   }
 
   Process {

@@ -15,6 +15,7 @@ mod pins;
 mod provenance;
 mod reporting;
 mod scanner;
+mod view_status;
 
 use std::{
     env, fs,
@@ -336,6 +337,16 @@ async fn main() -> ExitCode {
         }
     }
 
+    if args.len() == 2 && args[0] == "kernel-view-scan" {
+        match kernel::scan_kernel_view(&args[1]) {
+            Ok(()) => return ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
     if args.len() == 10 && args[0] == "verify-hotfix" {
         let request = hotfix::HotfixRequest {
             section: args[1].clone(),
@@ -397,6 +408,11 @@ async fn main() -> ExitCode {
         }
     }
 
+    if args.len() == 2 && args[0] == "package-status" {
+        println!("{}", view_status::package_status(Path::new(&args[1])));
+        return ExitCode::SUCCESS;
+    }
+
     if args.len() >= 3 && args[0] == "write-actionable-report" {
         let inputs: Vec<std::path::PathBuf> = args[1..args.len() - 1]
             .iter()
@@ -451,6 +467,7 @@ nanoswarm verify-hotfix SECTION PACKAGE BEFORE_PACKAGES AFTER_PACKAGES TRACKER_J
 nanoswarm scan-hardening OUTPUT_JSON | \
 nanoswarm match-package-advisories SECTION TRACKER_JSON OSV_JSON NVD_JSON OUTPUT_JSON | \
 nanoswarm scan-arch-packages TRACKER_JSON OUTPUT_JSON | nanoswarm scan-omarchy-packages TRACKER_JSON OUTPUT_JSON | \
+nanoswarm kernel-view-scan REPORT_DIR | nanoswarm package-status REPORT_JSON | \
 nanoswarm write-actionable-report INPUT_REPORT... OUTPUT_JSON | nanoswarm inventory | nanoswarm agent-prompt PROMPT | nanoswarm open-browser HTTPS_URL"
         );
         return ExitCode::from(2);
