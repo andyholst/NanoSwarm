@@ -20,6 +20,7 @@ The vision is readable installed-artifact triage, explicit provenance and remedi
 
 - Package views: `Panel.qml`, `rust/src/packages.rs`, and `rust/src/kernel.rs`; commands `scan-omarchy-packages`, `scan-arch-packages`, `kernel-view-scan`, and `package-status`; tests `scanner_buttons_gherkin` and `package_inventory_gherkin`; issue #38.
 - Aggregated guard: `rust/src/guard.rs`, `guard-status`, and `guard_icon_gherkin`; issue #39.
+- Unified triage dashboard: `Panel.qml`, `rust/src/dashboard.rs`, `nanoswarm dashboard-status`, and `triage_dashboard_gherkin`; issue #21.
 - Provenance and validated links: `rust/src/provenance.rs` and `provenance_links_gherkin`; issue #23.
 - Validation workflow: `hooks/pr-preflight.sh`, `rust/dagger-pipeline/src/main.rs`, and the Make targets below; issue #5.
 
@@ -98,6 +99,8 @@ nanoswarm scan-omarchy-packages ~/.local/share/nanoswarm/reports/arch-tracker.js
 The QML dashboard exposes explicit **Scan Omarchy/AUR**, **Scan Arch packages**, and **Scan kernel packages** buttons in their respective views. Each button invokes the installed pinned `nanoswarm` CLI directly, without Docker images or Make/Dagger application runtime. The kernel button runs `nanoswarm kernel-view-scan REPORT_DIR`, which reuses kernel inventory and scanning and writes `kernel-inventory.json`, `kernel-cve.json`, and `kernel-actionable.json` under the report directory.
 
 Run `nanoswarm package-status REPORT_JSON` to read a normalized report without modifying it. Its JSON status is explicitly `vulnerable`, `uncovered`, `unavailable`, or `no-known-vulnerability`; missing, malformed, uncovered, and unavailable evidence is never presented as safe. The dashboard uses the same status command to list findings and uncovered entries in each package view.
+
+Run `nanoswarm dashboard-status REPORT_DIR` to read all normalized reports without modifying them. The unified JSON contains per-layer artifact summaries, severity-sorted entries, fixed versions, sources, remediation, provenance, and explicit unavailable coverage states for issue #21.
 
 To combine local Arch, OSV, and NVD JSON data, run:
 

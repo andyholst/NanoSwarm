@@ -6,6 +6,7 @@
   "panel.subtitle": "Select a scan deck",
   "panel.detail": "Read-only analysis and remediation report.",
   "panel.status": "Navigation ready; scanning backend tracked separately.",
+  "dashboard.loading": "Loading the unified installed-artifact dashboard.",
   "section.omarchy": "Omarchy packages",
   "section.arch": "Arch packages",
   "section.kernel": "Kernel packages",
