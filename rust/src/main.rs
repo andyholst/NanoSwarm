@@ -4,6 +4,7 @@
 //! scans artifacts through pinned tools, and aggregates actionable CVE reports.
 
 mod advisories;
+mod hardening;
 mod inventory;
 mod local_scan;
 mod packages;
@@ -305,6 +306,16 @@ async fn main() -> ExitCode {
         }
     }
 
+    if args.len() == 2 && args[0] == "scan-hardening" {
+        match hardening::write_hardening_report(&args[1]) {
+            Ok(()) => return ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
     if args.len() == 6 && args[0] == "match-package-advisories" {
         match advisories::write_advisory_report(&args[1], &args[2], &args[3], &args[4], &args[5]) {
             Ok(()) => return ExitCode::SUCCESS,
@@ -335,7 +346,7 @@ async fn main() -> ExitCode {
         }
     }
 
-    if args.len() >= 4 && args[0] == "write-actionable-report" {
+    if args.len() >= 3 && args[0] == "write-actionable-report" {
         let inputs: Vec<std::path::PathBuf> = args[1..args.len() - 1]
             .iter()
             .map(std::path::PathBuf::from)
@@ -375,6 +386,7 @@ async fn main() -> ExitCode {
 nanoswarm write-image-report INPUT_JSON OUTPUT_JSON IMAGE | nanoswarm write-local-image-report IMAGES_DIR OUTPUT_JSON | \
 nanoswarm scan-local-images REPORT_DIR | nanoswarm list-cves FILE | nanoswarm cve-detail FILE INDEX | \
 nanoswarm cve-detail-by-id FILE CVE | nanoswarm cve-live CVE | nanoswarm cve-detail-live FILE INDEX | \
+nanoswarm scan-hardening OUTPUT_JSON | \
 nanoswarm match-package-advisories SECTION TRACKER_JSON OSV_JSON NVD_JSON OUTPUT_JSON | \
 nanoswarm scan-arch-packages TRACKER_JSON OUTPUT_JSON | nanoswarm scan-omarchy-packages TRACKER_JSON OUTPUT_JSON | \
 nanoswarm write-actionable-report INPUT_REPORT... OUTPUT_JSON | nanoswarm inventory | nanoswarm agent-prompt PROMPT"
