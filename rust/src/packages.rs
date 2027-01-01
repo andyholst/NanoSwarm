@@ -9,11 +9,11 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
-const MAX_JSON_BYTES: usize = 2 * 1024 * 1024;
-const MAX_JSON_ITEMS: usize = 4096;
-const MAX_STRING_CHARS: usize = 4096;
-const MAX_IDENTIFIER_CHARS: usize = 64;
-const MAX_TIMESTAMP_CHARS: usize = 64;
+pub(crate) const MAX_JSON_BYTES: usize = 2 * 1024 * 1024;
+pub(crate) const MAX_JSON_ITEMS: usize = 4096;
+pub(crate) const MAX_STRING_CHARS: usize = 4096;
+pub(crate) const MAX_IDENTIFIER_CHARS: usize = 64;
+pub(crate) const MAX_TIMESTAMP_CHARS: usize = 64;
 const OMARCHY_AGENT_CLI: &str = "/usr/share/omarchy/bin/omarchy";
 const OMARCHY_AGENT_SHA256: &str =
     "40b9a78de09c1d9769fff5c29d9218a72c7cbf92e8ad1143aac611d6c1dd0d3d";
@@ -514,7 +514,7 @@ pub fn cve_detail_by_id(report_path: &str, cve: &str) -> Result<String> {
 }
 
 /// Returns whether a string is a safe CVE identifier for an HTTPS URL.
-fn valid_cve_identifier(cve: &str) -> bool {
+pub(crate) fn valid_cve_identifier(cve: &str) -> bool {
     !cve.is_empty()
         && cve.len() <= MAX_IDENTIFIER_CHARS
         && cve
@@ -531,8 +531,8 @@ fn valid_timestamp_text(text: &str) -> bool {
         })
 }
 
-/// Validates downloaded JSON collection, string, and timestamp bounds recursively.
-fn validate_json_bounded(value: &Value) -> Result<()> {
+/// Validates a parsed JSON collection against byte-independent item/string bounds.
+pub(crate) fn validate_json_bounded(value: &Value) -> Result<()> {
     match value {
         Value::Array(values) => {
             if values.len() > MAX_JSON_ITEMS {

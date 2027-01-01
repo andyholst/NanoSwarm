@@ -27,6 +27,16 @@ impl Severity {
             _ => None,
         }
     }
+    /// Returns normalized display text for actionable reports.
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Critical => "critical",
+            Self::High => "high",
+            Self::Medium => "medium",
+            Self::Low => "low",
+            Self::Unknown => "unknown",
+        }
+    }
 }
 
 #[allow(dead_code)]
@@ -38,6 +48,9 @@ mod packages;
 #[allow(dead_code)]
 #[path = "../src/pins.rs"]
 mod pins;
+#[allow(dead_code)]
+#[path = "../src/reporting.rs"]
+mod reporting;
 #[allow(dead_code)]
 #[path = "../src/scanner.rs"]
 mod scanner;
@@ -96,8 +109,13 @@ async fn digest_pinned_arch_image_detection_integration() {
         }
     };
     let docker = Docker::connect_with_local_defaults().expect("connect to Docker API");
-    let root = std::env::temp_dir().join(format!("nanoswarm-arch-image-{}", std::process::id()));
-    let image_dir = root.join("arch-image");
+    let root = std::env::temp_dir().join(format!(
+        "nanoswarm-arch-image-{}-{:?}",
+        std::process::id(),
+        std::time::SystemTime::now()
+    ));
+    let storage_root = root.join(".local/share/nanoswarm/reports");
+    let image_dir = storage_root.join("images").join("arch-image");
     std::fs::create_dir_all(&image_dir).expect("create Arch image report directory");
     let tarball = image_dir.join("image.tar");
     local_scan::export_image(&docker, &image, &tarball)
@@ -146,5 +164,44 @@ async fn digest_pinned_arch_image_detection_integration() {
             && finding["maintainer"] == "unknown"
             && finding["advisory_url"].is_string()
     }));
+
+    let made_up_report = storage_root.join("made-up-cve-report.json");
+    std::fs::write(
+        &made_up_report,
+        r#"{"schema":"nanoswarm.cve-report.v1","section":"arch","findings":[{"cve":"CVE-2026-0002","package":"made-up-package","installed_version":"1.0","severity":"low","source":"made-up-fixture"}],"uncovered":[]}"#,
+    )
+    .expect("write made-up report in plugin storage");
+    let actionable_report = storage_root.join("actionable-cve-report.json");
+    let inputs = vec![made_up_report, normalized_report.clone()];
+    reporting::write_actionable_report(&inputs, actionable_report.to_str().unwrap())
+        .expect("aggregate made-up and older-Arch reports");
+    assert!(actionable_report.starts_with(&storage_root));
+    let actionable: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&actionable_report).unwrap()).unwrap();
+    assert_eq!(actionable["schema"], "nanoswarm.cve-report.actionable.v1");
+    assert_eq!(
+        actionable["total_findings"].as_u64(),
+        Some(findings.len() as u64 + 1)
+    );
+    let sections = actionable["sections"]
+        .as_array()
+        .expect("actionable sections array");
+    assert!(
+        sections
+            .iter()
+            .any(|section| section.as_str() == Some("arch"))
+    );
+    assert_eq!(
+        actionable["policy"]["automatic_external_submissions"],
+        false
+    );
+    assert_eq!(
+        actionable["policy"]["per_report_user_confirmation_required"],
+        true
+    );
+    assert_eq!(
+        actionable["policy"]["hotfix_rescan_verification_tracked_by"],
+        "#14"
+    );
     let _ = std::fs::remove_dir_all(root);
 }

@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.andyholst.nanoswarm",
   "name": "NanoSwarm",
-  "version": "0.0.8",
+  "version": "0.0.9",
   "author": "Andy Holst",
   "license": "MIT",
   "description": "Omarchy bar widget with a full-screen system console and Rust backend.",
