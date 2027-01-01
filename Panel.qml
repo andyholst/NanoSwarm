@@ -215,13 +215,22 @@ Panel {
     return root.contentForeground
   }
 
-  function agentPromptForCve(line) {
-    return "Analyze this NanoSwarm CVE read-only: " + line + ". Read " + root.imageReportPath() + " for full JSON details. Produce an actionable report with evidence and remediation guidance. Do not file or modify maintainer issues, packages, configurations, repositories, or any other external target without explicit per-report user confirmation."
-  }
-
   function runAgentForCve(line) {
-    agentProcess.command = ["nanoswarm", "agent-prompt", root.agentPromptForCve(line)]
+    var reportPath = root.imageReportPath()
+    var section = root.sections[root.selectedIndex]
+    var index = root.selectedImageReportIndex
+    if (root.selectedDashboardEntry !== null) {
+      reportPath = root.selectedDashboardEntry.report_path
+      section = root.selectedDashboardEntry.section
+      index = root.selectedDashboardEntry.finding_index
+    }
+    if (!reportPath || index === undefined || index < 0) {
+      root.imageReportError = "The selected finding has no valid report row."
+      return
+    }
+    agentProcess.command = ["nanoswarm", "agent-finding", reportPath, section, String(index)]
     agentProcess.running = false
+    root.closeImageReportDetail()
     root.close()
     agentProcess.running = true
   }
@@ -867,7 +876,7 @@ Panel {
         anchors.bottom: parent.bottom
         anchors.leftMargin: Style.space(16)
         anchors.bottomMargin: Style.space(16)
-        visible: root.selectedDashboardEntry === null
+        visible: (root.selectedDashboardEntry === null && root.selectedImageReportIndex >= 0 && root.selectedImageReportCve !== "uncovered") || (root.selectedDashboardEntry !== null && root.selectedDashboardEntry.dashboard_status === "vulnerable")
         text: strings.t("action.agent")
         textFormat: Text.PlainText
         color: root.lcarsBlue

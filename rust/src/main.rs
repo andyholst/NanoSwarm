@@ -4,6 +4,7 @@
 //! scans artifacts through pinned tools, and aggregates actionable CVE reports.
 
 mod advisories;
+mod agent;
 mod dashboard;
 mod guard;
 mod hardening;
@@ -453,6 +454,43 @@ async fn main() -> ExitCode {
         }
     }
 
+    if args.len() == 4 && args[0] == "agent-finding-prompt" {
+        let index = match args[3].parse::<usize>() {
+            Ok(index) => index,
+            Err(error) => {
+                eprintln!("invalid finding index: {error}");
+                return ExitCode::from(2);
+            }
+        };
+        match agent::finding_prompt(Path::new(&args[1]), &args[2], index) {
+            Ok(prompt) => {
+                println!("{prompt}");
+                return ExitCode::SUCCESS;
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
+    if args.len() == 4 && args[0] == "agent-finding" {
+        let index = match args[3].parse::<usize>() {
+            Ok(index) => index,
+            Err(error) => {
+                eprintln!("invalid finding index: {error}");
+                return ExitCode::from(2);
+            }
+        };
+        match agent::run_finding(Path::new(&args[1]), &args[2], index) {
+            Ok(()) => return ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
     if args.len() == 2 && args[0] == "agent-prompt" {
         match packages::agent_prompt(&args[1]) {
             Ok(()) => return ExitCode::SUCCESS,
@@ -474,7 +512,7 @@ nanoswarm scan-hardening OUTPUT_JSON | \
 nanoswarm match-package-advisories SECTION TRACKER_JSON OSV_JSON NVD_JSON OUTPUT_JSON | \
 nanoswarm scan-arch-packages TRACKER_JSON OUTPUT_JSON | nanoswarm scan-omarchy-packages TRACKER_JSON OUTPUT_JSON | \
 nanoswarm kernel-view-scan REPORT_DIR | nanoswarm package-status REPORT_JSON | nanoswarm dashboard-status REPORT_DIR | \
-nanoswarm write-actionable-report INPUT_REPORT... OUTPUT_JSON | nanoswarm inventory | nanoswarm agent-prompt PROMPT | nanoswarm open-browser HTTPS_URL"
+nanoswarm write-actionable-report INPUT_REPORT... OUTPUT_JSON | nanoswarm inventory | nanoswarm agent-finding-prompt REPORT_JSON SECTION INDEX | nanoswarm agent-finding REPORT_JSON SECTION INDEX | nanoswarm agent-prompt PROMPT | nanoswarm open-browser HTTPS_URL"
         );
         return ExitCode::from(2);
     }

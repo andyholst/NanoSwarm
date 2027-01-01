@@ -144,7 +144,7 @@ Submission control: this proposal must not become an issue, PR, comment, push, o
 }
 
 /// Converts one normalized finding into the complete actionable shape.
-fn canonical_finding(section: &str, finding: &Value) -> Value {
+pub(crate) fn canonical_finding(section: &str, finding: &Value) -> Value {
     let repository = optional_text(finding, "repository");
     let digest = optional_text(finding, "digest");
     let layer = optional_text(finding, "layer");
