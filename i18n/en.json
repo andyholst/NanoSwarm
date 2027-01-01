@@ -25,5 +25,9 @@
   "action.advisory": "Advisory %1",
   "action.maintainer": "Maintainer / upstream %1",
   "action.repository": "Repository %1",
+  "guard.critical": "Critical issues unresolved",
+  "guard.high": "High CVE reports",
+  "guard.green": "No critical or high findings; scan coverage complete",
+  "guard.unavailable": "Scan status unavailable or incomplete",
   "action.close": "Close"
 }

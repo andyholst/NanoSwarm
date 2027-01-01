@@ -123,6 +123,19 @@ The Rust backend keeps package, Docker, configuration, port, kernel, and hotfix-
 
 Click the swarm icon in the Omarchy bar to open the full-screen system console. The console provides mouse and keyboard navigation across Omarchy packages, Arch packages, configuration files, Docker images, and open ports. The Rust CLI remains available separately. The widget and panel use `Commons.Translations` and the flat JSON catalog in `i18n/en.json`.
 
+## Guard icon
+
+The bar uses a plain-text Material Design shield glyph. Run `nanoswarm guard-status ~/.local/share/nanoswarm/reports` to aggregate the normalized Docker, Omarchy, Arch, configuration, and kernel reports. The QML icon refreshes when the panel opens and after Docker report generation.
+
+### Status meaning
+
+- Red: unresolved critical findings.
+- Yellow: high-severity findings without critical findings.
+- Green: complete report coverage with no critical, high, uncovered, or unavailable inputs.
+- Neutral blue: unavailable, uncovered, stale, or incomplete evidence; this is not a safe result.
+
+The guard command is read-only and invokes the installed pinned CLI directly. It does not modify packages, images, configurations, repositories, or external targets.
+
 ## Agent integration hook
 
 Run `make hook-check` to validate the hook script and `make hook-install` to install it as the `nanoswarm-agent` Omarchy hook. Then run:

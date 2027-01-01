@@ -71,16 +71,20 @@ BarWidget {
     anchors.fill: parent
     bar: root.bar
     iconComponent: Component {
-      Image {
-        source: Qt.resolvedUrl("icon.png")
-        width: 128
-        height: 128
-        fillMode: Image.PreserveAspectFit
-        smooth: true
+      Text {
+        textFormat: Text.PlainText
+        text: "\u{F0498}"
+        color: panelLoader.item ? panelLoader.item.guardColor : "#8ec9ff"
+        font.family: "JetBrainsMono Nerd Font"
+        font.pixelSize: Style.bar.iconFont
+        horizontalAlignment: Text.AlignHCenter
+        verticalAlignment: Text.AlignVCenter
+        width: Style.bar.iconCanvas
+        height: Style.bar.iconCanvas
       }
     }
     labelText: opened ? strings.t("bar.open") : ""
-    tooltipText: root.neutralizeText(strings.t("bar.tooltip"))
+    tooltipText: root.neutralizeText(panelLoader.item ? panelLoader.item.guardTooltip : strings.t("guard.unavailable"))
     onPressed: function(buttonCode) {
       root.togglePanel()
     }
