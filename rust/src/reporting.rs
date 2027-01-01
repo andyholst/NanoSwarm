@@ -28,7 +28,7 @@ const ALLOWED_SECTIONS: [&str; 5] = ["docker", "arch", "omarchy", "configuration
 const GROUP_SEVERITIES: [&str; 5] = ["critical", "high", "medium", "low", "unknown"];
 
 /// Reads a bounded normalized report and rejects malformed or oversized JSON.
-fn read_normalized_report(path: &Path) -> Result<Value> {
+pub(crate) fn read_normalized_report(path: &Path) -> Result<Value> {
     let metadata =
         fs::metadata(path).map_err(|error| eyre!("stat report {}: {error}", path.display()))?;
     if metadata.len() > MAX_JSON_BYTES as u64 {

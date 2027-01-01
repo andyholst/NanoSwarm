@@ -4,6 +4,7 @@
 //! scans artifacts through pinned tools, and aggregates actionable CVE reports.
 
 mod advisories;
+mod guard;
 mod hardening;
 mod hotfix;
 mod inventory;
@@ -18,6 +19,7 @@ mod scanner;
 use std::{
     env, fs,
     io::{self, Read},
+    path::Path,
     process::ExitCode,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -228,6 +230,11 @@ async fn main() -> ExitCode {
                 return ExitCode::from(1);
             }
         }
+    }
+
+    if args.len() == 2 && args[0] == "guard-status" {
+        println!("{}", guard::guard_status(Path::new(&args[1])));
+        return ExitCode::SUCCESS;
     }
 
     if args.len() == 2 && args[0] == "list-cves" {

@@ -179,7 +179,7 @@ fn neutralized_sinks(world: &mut PluginSecurityWorld) {
     assert!(
         world
             .widget
-            .contains("tooltipText: root.neutralizeText(strings.t(\"bar.tooltip\"))")
+            .contains("tooltipText: root.neutralizeText(panelLoader.item ? panelLoader.item.guardTooltip : strings.t(\"guard.unavailable\"))")
     );
     assert!(
         world
@@ -297,6 +297,10 @@ fn flat_translations(world: &mut PluginSecurityWorld) {
         "action.advisory",
         "action.maintainer",
         "action.repository",
+        "guard.critical",
+        "guard.high",
+        "guard.green",
+        "guard.unavailable",
         "action.close",
     ] {
         assert!(english.contains_key(key), "missing catalog key {key}");

@@ -25,5 +25,9 @@
   "action.advisory": "Advisory %1",
   "action.maintainer": "Vedligeholder / upstream %1",
   "action.repository": "Repository %1",
+  "guard.critical": "Kritiske problemer er uløste",
+  "guard.high": "Høje CVE-rapporter",
+  "guard.green": "Ingen kritiske eller høje fund; skanningsdækning er fuldstændig",
+  "guard.unavailable": "Skanningsstatus er utilgængelig eller ufuldstændig",
   "action.close": "Luk"
 }

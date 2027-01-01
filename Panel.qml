@@ -15,6 +15,7 @@ Panel {
 
   function open() {
     root.controller.show()
+    root.refreshGuardStatus()
     stardateProcess.running = false
     stardateProcess.running = true
   }
@@ -34,6 +35,14 @@ Panel {
   readonly property string currentStardate: stardateFailed ? strings.t("status.unavailable") : stardateText
   property string reportStatus: "noDocker"
   property string reportOutput: ""
+  property string guardStatus: "unavailable"
+  readonly property color guardColor: {
+    if (guardStatus === "critical") return "#ff4d4d"
+    if (guardStatus === "high") return "#ff9f43"
+    if (guardStatus === "green") return "#8ef0c0"
+    return "#8ec9ff"
+  }
+  readonly property string guardTooltip: strings.t("guard." + guardStatus)
   readonly property string currentImageReport: {
     if (reportStatus === "generating") return strings.t("report.generating")
     if (reportStatus === "generated") return strings.t("report.generated")
@@ -203,6 +212,11 @@ Panel {
     imageReportProcess.running = true
   }
 
+  function refreshGuardStatus() {
+    guardStatusProcess.running = false
+    guardStatusProcess.running = true
+  }
+
   function generateCveReports() {
     if (root.cveReportsGenerating) return
     root.cveReportsGenerating = true
@@ -218,6 +232,7 @@ Panel {
 
   Component.onCompleted: {
     panel.ensureContent()
+    root.refreshGuardStatus()
     if (root.sections[root.selectedIndex] === "docker") root.refreshImageReport()
   }
 
@@ -685,6 +700,7 @@ Panel {
       if (exitCode === 0) {
         root.reportStatus = "generated"
         root.refreshImageReport()
+        root.refreshGuardStatus()
       } else {
         root.reportStatus = "failed"
         root.currentImageReportLines = []
@@ -783,5 +799,30 @@ Panel {
     id: reportNotificationProcess
     command: ["omarchy-notification-send", "NanoSwarm", root.neutralizeText(root.currentImageReport)]
     running: false
+  }
+
+  Process {
+    id: guardStatusProcess
+    command: ["nanoswarm", "guard-status", root.reportDirectory()]
+    stdout: StdioCollector {
+      id: guardStatusOutput
+      waitForEnd: true
+      onStreamFinished: {
+        try {
+          var value = JSON.parse(text)
+          var status = String(value.status)
+          if (status === "critical" || status === "high" || status === "green" || status === "unavailable") {
+            root.guardStatus = status
+          } else {
+            root.guardStatus = "unavailable"
+          }
+        } catch (error) {
+          root.guardStatus = "unavailable"
+        }
+      }
+    }
+    onExited: function(exitCode) {
+      if (exitCode !== 0) root.guardStatus = "unavailable"
+    }
   }
 }
