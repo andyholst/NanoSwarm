@@ -17,6 +17,7 @@ Panel {
     root.controller.show()
     root.refreshGuardStatus()
     if (root.isPackageView(root.sections[root.selectedIndex])) root.refreshPackageReport()
+    else root.refreshDashboard()
     stardateProcess.running = false
     stardateProcess.running = true
   }
@@ -48,6 +49,10 @@ Panel {
   property string packageReportError: ""
   property bool packageScanRunning: false
   property var packageReportLines: []
+  property var dashboardEntries: []
+  property string dashboardSummary: ""
+  property string dashboardError: ""
+  property var selectedDashboardEntry: null
   readonly property string currentPackageStatus: {
     if (packageReportStatus === "unavailable" && packageReportError) return packageReportError
     if (packageReportStatus === "scanning") return strings.t("status.scanning")
@@ -161,13 +166,30 @@ Panel {
     return []
   }
 
+  function refreshDashboard() {
+    root.dashboardEntries = []
+    root.dashboardSummary = strings.t("dashboard.loading")
+    root.dashboardError = ""
+    dashboardStatusProcess.running = false
+    dashboardStatusProcess.running = true
+  }
+
+  function showDashboardEntry(entry) {
+    root.selectedImageReportLine = entry.line
+    root.selectedImageReportCve = entry.line.split("|")[0]
+    root.selectedImageReportIndex = -1
+    root.selectedDashboardEntry = entry
+    root.detailStatus = "output"
+    root.detailOutput = entry.detail
+    root.imageReportError = ""
+  }
+
   function refreshPackageReport() {
     if (!root.isPackageView(root.sections[root.selectedIndex])) return
     root.packageReportStatus = "unavailable"
     root.packageReportError = ""
     root.packageReportLines = []
-    packageStatusProcess.running = false
-    packageStatusProcess.running = true
+    root.refreshDashboard()
   }
 
   function scanPackageView() {
@@ -176,6 +198,9 @@ Panel {
     root.packageReportStatus = "scanning"
     root.packageReportError = ""
     root.packageReportLines = []
+    root.dashboardEntries = []
+    root.dashboardSummary = strings.t("status.scanning")
+    root.dashboardError = ""
     packageScanProcess.running = false
     packageScanProcess.running = true
   }
@@ -202,6 +227,7 @@ Panel {
   }
 
   function showImageReportDetail(line) {
+    root.selectedDashboardEntry = null
     root.selectedImageReportLine = line
     root.selectedImageReportCve = line.split("|")[0]
     root.selectedImageReportIndex = root.currentImageReportLines.indexOf(line)
@@ -213,6 +239,7 @@ Panel {
   }
 
   function closeImageReportDetail() {
+    root.selectedDashboardEntry = null
     root.selectedImageReportLine = ""
     root.selectedImageReportCve = ""
     root.selectedImageReportIndex = -1
@@ -222,6 +249,8 @@ Panel {
   }
 
   function detailObject() {
+    if (root.selectedDashboardEntry !== null)
+      return root.selectedDashboardEntry.finding || root.selectedDashboardEntry
     try {
       var value = JSON.parse(root.detailOutput)
       return value && typeof value === "object" ? value : ({})
@@ -243,7 +272,11 @@ Panel {
   }
 
   function detailLink(field) {
-    if (field === "cve") return "https://nvd.nist.gov/vuln/" + encodeURIComponent(root.detailValue("cve"))
+    if (field === "cve") {
+      var cve = root.detailValue("cve")
+      if (!cve || cve === "unknown") return ""
+      return "https://nvd.nist.gov/vuln/" + encodeURIComponent(cve)
+    }
     if (field === "advisory") return root.detailValue("advisory")
     if (field === "maintainer") return root.detailValue("upstream")
     return root.detailValue("repositoryUrl")
@@ -275,6 +308,9 @@ Panel {
     root.cveReportsGenerating = true
     root.imageReportError = ""
     root.reportStatus = "generating"
+    root.dashboardEntries = []
+    root.dashboardSummary = strings.t("report.generating")
+    root.dashboardError = ""
     cveReportGenerationProcess.running = false
     cveReportGenerationProcess.running = true
   }
@@ -282,6 +318,7 @@ Panel {
   onSelectedIndexChanged: function() {
     if (root.sections[root.selectedIndex] === "docker") root.refreshImageReport()
     if (root.isPackageView(root.sections[root.selectedIndex])) root.refreshPackageReport()
+    else root.refreshDashboard()
   }
 
   Component.onCompleted: {
@@ -289,6 +326,7 @@ Panel {
     root.refreshGuardStatus()
     if (root.sections[root.selectedIndex] === "docker") root.refreshImageReport()
     if (root.isPackageView(root.sections[root.selectedIndex])) root.refreshPackageReport()
+    else root.refreshDashboard()
   }
 
   KeyboardPanel {
@@ -538,7 +576,7 @@ Panel {
               anchors.bottom: parent.bottom
               anchors.leftMargin: Style.space(16)
               anchors.rightMargin: Style.space(16)
-              anchors.topMargin: Style.space(56)
+              anchors.topMargin: Style.space(112)
               anchors.bottomMargin: Style.space(12)
               visible: root.sections[root.selectedIndex] === "docker"
               clip: true
@@ -602,26 +640,75 @@ Panel {
               anchors.bottom: parent.bottom
               anchors.leftMargin: Style.space(16)
               anchors.rightMargin: Style.space(16)
-              anchors.topMargin: Style.space(96)
+              anchors.topMargin: Style.space(112)
               anchors.bottomMargin: Style.space(12)
               visible: root.isPackageView(root.sections[root.selectedIndex])
               clip: true
-              model: root.packageReportLines
+              model: root.dashboardEntries
               delegate: Item {
-                required property string modelData
+                required property var modelData
                 width: packageReportList.width
                 height: Style.space(36)
 
                 Text {
                   anchors.fill: parent
                   textFormat: Text.PlainText
-                  text: modelData
-                  color: root.contentForeground
+                  text: modelData.line
+                  color: root.severityColor(modelData.line)
                   elide: Text.ElideRight
                   font.family: "monospace"
                   font.pixelSize: Style.font.bodySmall
+                  MouseArea {
+                    anchors.fill: parent
+                    onClicked: root.showDashboardEntry(modelData)
+                  }
                 }
               }
+            }
+
+            ListView {
+              id: configurationReportList
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.top: parent.top
+              anchors.bottom: parent.bottom
+              anchors.leftMargin: Style.space(16)
+              anchors.rightMargin: Style.space(16)
+              anchors.topMargin: Style.space(112)
+              anchors.bottomMargin: Style.space(12)
+              visible: root.sections[root.selectedIndex] === "configuration" || root.sections[root.selectedIndex] === "ports"
+              clip: true
+              model: root.dashboardEntries
+              delegate: Item {
+                required property var modelData
+                width: configurationReportList.width
+                height: Style.space(36)
+
+                Text {
+                  anchors.fill: parent
+                  textFormat: Text.PlainText
+                  text: modelData.line
+                  color: root.severityColor(modelData.line)
+                  elide: Text.ElideRight
+                  font.family: "monospace"
+                  font.pixelSize: Style.font.bodySmall
+                  MouseArea {
+                    anchors.fill: parent
+                    onClicked: root.showDashboardEntry(modelData)
+                  }
+                }
+              }
+            }
+
+            Text {
+              x: Style.space(16)
+              y: Style.space(80)
+              text: root.dashboardSummary + (root.dashboardError ? "\n" + root.dashboardError : "")
+              textFormat: Text.PlainText
+              color: root.contentForeground
+              wrapMode: Text.WordWrap
+              font.family: "monospace"
+              font.pixelSize: Style.font.bodySmall
             }
 
             Text {
@@ -780,6 +867,7 @@ Panel {
         anchors.bottom: parent.bottom
         anchors.leftMargin: Style.space(16)
         anchors.bottomMargin: Style.space(16)
+        visible: root.selectedDashboardEntry === null
         text: strings.t("action.agent")
         textFormat: Text.PlainText
         color: root.lcarsBlue
@@ -824,6 +912,7 @@ Panel {
       if (exitCode === 0) {
         root.reportStatus = "generated"
         root.refreshImageReport()
+        root.refreshDashboard()
         root.refreshGuardStatus()
       } else {
         root.reportStatus = "failed"
@@ -977,6 +1066,49 @@ Panel {
     onExited: function(exitCode) {
       if (exitCode !== 0) {
         root.packageReportStatus = "unavailable"
+        root.packageReportLines = []
+      }
+    }
+  }
+
+  Process {
+    id: dashboardStatusProcess
+    command: ["nanoswarm", "dashboard-status", root.reportDirectory()]
+    stdout: StdioCollector {
+      id: dashboardStatusOutput
+      waitForEnd: true
+      onStreamFinished: {
+        try {
+          var value = JSON.parse(text)
+          var sections = Array.isArray(value.sections) ? value.sections : []
+          var sectionId = root.sections[root.selectedIndex]
+          var section = sections.find(function(candidate) { return candidate.id === sectionId })
+          if (!section) throw new Error("dashboard section missing")
+          root.dashboardEntries = Array.isArray(section.entries) ? section.entries : []
+          root.dashboardSummary = String(section.summary || "")
+          root.dashboardError = section.reason ? String(section.reason) : ""
+          if (root.isPackageView(sectionId)) {
+            root.packageReportStatus = String(section.status)
+            root.packageReportError = root.dashboardError
+            root.packageReportLines = Array.isArray(section.lines) ? section.lines : []
+          }
+        } catch (error) {
+          root.dashboardEntries = []
+          root.dashboardSummary = strings.t("status.unavailable")
+          root.dashboardError = "Dashboard report is unavailable."
+          root.packageReportStatus = "unavailable"
+          root.packageReportError = root.dashboardError
+          root.packageReportLines = []
+        }
+      }
+    }
+    onExited: function(exitCode) {
+      if (exitCode !== 0) {
+        root.dashboardEntries = []
+        root.dashboardSummary = strings.t("status.unavailable")
+        root.dashboardError = "Dashboard command failed."
+        root.packageReportStatus = "unavailable"
+        root.packageReportError = root.dashboardError
         root.packageReportLines = []
       }
     }

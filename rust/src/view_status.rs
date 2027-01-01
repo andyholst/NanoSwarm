@@ -84,6 +84,21 @@ fn summarize_report(report: &Value) -> Value {
             ));
         }
     }
+    for key in ["sources", "checks"] {
+        if let Some(entries) = report[key].as_array() {
+            for entry in entries {
+                if entry["status"].as_str() != Some("unavailable") {
+                    continue;
+                }
+                unavailable_count += 1;
+                let name = entry["source"]
+                    .as_str()
+                    .or_else(|| entry["check"].as_str())
+                    .unwrap_or("unknown");
+                lines.push(format!("{}|unavailable", bounded(name)));
+            }
+        }
+    }
 
     let status = if unavailable_count > 0 {
         "unavailable"

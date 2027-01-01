@@ -1,0 +1,482 @@
+//! Read-only unified dashboard data for installed artifacts and vulnerability reports.
+//!
+//! The module reads normalized reports below the NanoSwarm report directory. It
+//! produces severity-sorted, selectable entries with explicit artifact versions,
+//! provenance, remediation evidence, and unavailable coverage states.
+
+use crate::{
+    packages::MAX_JSON_BYTES,
+    reporting::{build_actionable_report, read_normalized_report},
+    view_status,
+};
+use serde_json::{Value, json};
+use std::path::Path;
+
+const MAX_TEXT_CHARS: usize = 256;
+const REPORT_SECTIONS: [(&str, &str, &str); 5] = [
+    ("omarchy", "Omarchy/AUR packages", "omarchy-cve-report.json"),
+    ("arch", "Arch packages", "arch-cve-report.json"),
+    ("kernel", "Kernel packages", "kernel-cve.json"),
+    (
+        "configuration",
+        "Configuration files",
+        "configuration-cve-report.json",
+    ),
+    ("docker", "Local Docker images", "docker-cve-report.json"),
+];
+
+/// Bounds text included in dashboard lines and details.
+fn bounded(value: &str) -> String {
+    value.chars().take(MAX_TEXT_CHARS).collect()
+}
+
+/// Returns a bounded string field or an explicit unknown marker.
+fn text(value: &Value, key: &str) -> String {
+    bounded(value[key].as_str().unwrap_or("unknown"))
+}
+
+/// Returns the published fixed version or an explicit no-fix marker.
+fn fixed_version(finding: &Value) -> String {
+    finding["remediation_evidence"]["fixed_version"]
+        .as_str()
+        .or_else(|| finding["fix"]["fixed_version"].as_str())
+        .or_else(|| finding["fixed_version"].as_str())
+        .filter(|version| !version.is_empty() && *version != "none")
+        .map(bounded)
+        .unwrap_or_else(|| "none".into())
+}
+
+/// Returns a clear artifact label for packages, images, and configuration entries.
+fn artifact_name(finding: &Value) -> String {
+    for key in ["artifact", "package", "image", "configuration"] {
+        if key == "artifact" {
+            if let Some(reference) = finding["artifact"]["reference"].as_str() {
+                return bounded(reference);
+            }
+            continue;
+        }
+        if let Some(value) = finding[key].as_str() {
+            return bounded(value);
+        }
+    }
+    "unknown".into()
+}
+
+/// Formats one selectable dashboard line while retaining severity in field three.
+fn entry_line(finding: &Value, status: &str) -> String {
+    format!(
+        "{}|{}|{}|{}|{}|{}|{}",
+        text(finding, "cve"),
+        artifact_name(finding),
+        text(finding, "severity"),
+        text(finding, "installed_version"),
+        fixed_version(finding),
+        text(finding, "source"),
+        status,
+    )
+}
+
+/// Formats readable evidence and provenance instead of exposing raw JSON in QML.
+fn finding_detail(finding: &Value, report_path: &Path) -> String {
+    let provenance = &finding["provenance"];
+    let links = finding["upstream_links"]
+        .as_array()
+        .map(|values| {
+            values
+                .iter()
+                .filter_map(Value::as_str)
+                .map(bounded)
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "unknown".into());
+    format!(
+        "Artifact: {}\nInstalled version: {}\nCVE/advisory: {}\nSeverity: {}\nFixed version: {}\nSource: {}\nEvidence: {}\nRemediation: {}\nProvenance: maintainer={}, upstream={}, repository={}, contribution={}, SBOM={}\nAdvisory: {}\nUpstream links: {}\nReport: {}\nSubmission: explicit per-report confirmation required",
+        artifact_name(finding),
+        text(finding, "installed_version"),
+        text(finding, "cve"),
+        text(finding, "severity"),
+        fixed_version(finding),
+        text(finding, "source"),
+        text(finding, "evidence"),
+        text(finding, "remediation"),
+        text(provenance, "maintainer"),
+        text(provenance, "upstream_url"),
+        text(provenance, "repository_url"),
+        text(provenance, "contribution_channel"),
+        text(provenance, "sbom_provenance"),
+        text(finding, "advisory_url"),
+        links,
+        bounded(&report_path.to_string_lossy()),
+    )
+}
+
+/// Returns an explicit unavailable section without presenting missing data as safe.
+fn unavailable_section(section: &str, label: &str, path: &Path, reason: &str) -> Value {
+    json!({
+        "id": section,
+        "label": label,
+        "report_path": bounded(&path.to_string_lossy()),
+        "status": "unavailable",
+        "finding_count": 0,
+        "uncovered": 0,
+        "unavailable": 1,
+        "complete": false,
+        "highest_severity": "none",
+        "summary": format!("{label}: unavailable; {reason}"),
+        "reason": bounded(reason),
+        "entries": [],
+        "artifacts": [],
+        "lines": [],
+    })
+}
+
+/// Adds normalized uncovered and unavailable entries with readable details.
+fn add_coverage_entries(report: &Value, report_path: &Path, entries: &mut Vec<Value>) {
+    for entry in report["uncovered"].as_array().into_iter().flatten() {
+        let status = entry["status"].as_str().unwrap_or("uncovered");
+        let mut item = entry.clone();
+        item["cve"] = json!(status);
+        item["severity"] = json!("unknown");
+        item["dashboard_status"] = json!(status);
+        item["line"] = json!(entry_line(&item, status));
+        item["detail"] = json!(format!(
+            "Artifact: {}\nInstalled version: {}\nStatus: {}\nReason: {}\nSource: {}\nProvenance: maintainer={}, upstream={}, repository={}, contribution={}\nReport: {}",
+            artifact_name(&item),
+            text(&item, "installed_version"),
+            status,
+            text(&item, "reason"),
+            text(&item, "source"),
+            text(&item["provenance"], "maintainer"),
+            text(&item["provenance"], "upstream_url"),
+            text(&item["provenance"], "repository_url"),
+            text(&item["provenance"], "contribution_channel"),
+            bounded(&report_path.to_string_lossy()),
+        ));
+        entries.push(item);
+    }
+    for key in ["unavailable_sources", "sources", "checks"] {
+        for entry in report[key].as_array().into_iter().flatten() {
+            if entry["status"].as_str() != Some("unavailable") {
+                continue;
+            }
+            let name = entry["source"]
+                .as_str()
+                .or_else(|| entry["check"].as_str())
+                .unwrap_or("unknown");
+            let reason = entry["reason"].as_str().unwrap_or("unavailable");
+            let item = json!({
+                "cve": "unavailable",
+                "package": name,
+                "installed_version": "unknown",
+                "severity": "unknown",
+                "source": name,
+                "status": "unavailable",
+                "reason": reason,
+                "dashboard_status": "unavailable",
+            });
+            entries.push(json!({
+                "cve": "unavailable",
+                "package": name,
+                "installed_version": "unknown",
+                "severity": "unknown",
+                "source": name,
+                "status": "unavailable",
+                "reason": reason,
+                "dashboard_status": "unavailable",
+                "line": format!("unavailable|{}|unknown|unknown|none|{}|unavailable", bounded(name), bounded(name)),
+                "detail": format!("Artifact: {}\nStatus: unavailable\nReason: {}\nReport: {}", bounded(name), bounded(reason), bounded(&report_path.to_string_lossy())),
+                "finding": item,
+            }));
+        }
+    }
+}
+
+/// Builds one per-layer dashboard section from a normalized report.
+fn section_dashboard(section: &str, label: &str, path: &Path) -> Value {
+    let report = match read_normalized_report(path) {
+        Ok(report) => report,
+        Err(error) => return unavailable_section(section, label, path, &error.to_string()),
+    };
+    let actionable = match build_actionable_report(&[path.to_path_buf()]) {
+        Ok(report) => report,
+        Err(error) => return unavailable_section(section, label, path, &error.to_string()),
+    };
+    let status = view_status::package_status(path);
+    let mut entries = Vec::new();
+    for group in actionable["groups"].as_array().into_iter().flatten() {
+        for finding in group["findings"].as_array().into_iter().flatten() {
+            let mut entry = finding.clone();
+            entry["dashboard_status"] = json!("vulnerable");
+            entry["line"] = json!(entry_line(&entry, "vulnerable"));
+            entry["detail"] = json!(finding_detail(&entry, path));
+            entries.push(entry);
+        }
+    }
+    add_coverage_entries(&report, path, &mut entries);
+    entries.sort_by_key(|entry| {
+        let severity = entry["severity"].as_str().unwrap_or("unknown");
+        let rank = match severity {
+            "critical" => 0,
+            "high" => 1,
+            "medium" => 2,
+            "low" => 3,
+            _ => 4,
+        };
+        (rank, artifact_name(entry), text(entry, "cve"))
+    });
+    let artifacts: Vec<Value> = entries
+        .iter()
+        .map(|entry| {
+            json!({
+                "name": artifact_name(entry),
+                "version": text(entry, "installed_version"),
+                "status": entry["dashboard_status"].as_str().unwrap_or("unknown"),
+                "highest_severity": text(entry, "severity"),
+            })
+        })
+        .collect();
+    let highest = actionable["groups"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|group| group["count"].as_u64().unwrap_or(0) > 0)
+        .and_then(|group| group["severity"].as_str())
+        .unwrap_or("none");
+    let finding_count = status["findings"].as_u64().unwrap_or(0);
+    let uncovered = status["uncovered"].as_u64().unwrap_or(0);
+    let unavailable = status["unavailable"].as_u64().unwrap_or(0);
+    let summary = format!(
+        "{label}: {finding_count} findings; highest {highest}; uncovered {uncovered}; unavailable {unavailable}"
+    );
+    let value = json!({
+        "id": section,
+        "label": label,
+        "report_path": bounded(&path.to_string_lossy()),
+        "status": status["status"],
+        "finding_count": finding_count,
+        "uncovered": uncovered,
+        "unavailable": unavailable,
+        "complete": status["complete"],
+        "highest_severity": highest,
+        "summary": bounded(&summary),
+        "reason": status["reason"].as_str().unwrap_or(""),
+        "entries": entries,
+        "artifacts": artifacts,
+        "lines": entries.iter().map(|entry| entry["line"].clone()).collect::<Vec<_>>(),
+    });
+    if serde_json::to_string(&value)
+        .map(|text| text.len())
+        .unwrap_or(usize::MAX)
+        > MAX_JSON_BYTES
+    {
+        return unavailable_section(section, label, path, "dashboard section exceeds size limit");
+    }
+    value
+}
+
+/// Returns whether an entry represents a listening-port hardening finding.
+fn is_port_entry(entry: &Value) -> bool {
+    entry["configuration"].as_str() == Some("listening-port")
+        || entry["package"].as_str() == Some("listening-port")
+}
+
+/// Derives the open-ports view from the configuration report without another scan.
+fn ports_section(configuration: &Value) -> Value {
+    let entries: Vec<Value> = configuration["entries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|entry| is_port_entry(entry))
+        .cloned()
+        .collect();
+    let status = if configuration["status"].as_str() == Some("unavailable") {
+        "unavailable"
+    } else if entries
+        .iter()
+        .any(|entry| entry["dashboard_status"].as_str() == Some("vulnerable"))
+    {
+        "vulnerable"
+    } else if entries
+        .iter()
+        .any(|entry| entry["dashboard_status"].as_str() == Some("uncovered"))
+    {
+        "uncovered"
+    } else {
+        "no-known-vulnerability"
+    };
+    let artifacts: Vec<Value> = entries
+        .iter()
+        .map(|entry| {
+            json!({
+                "name": artifact_name(entry),
+                "version": text(entry, "installed_version"),
+                "status": entry["dashboard_status"],
+                "highest_severity": text(entry, "severity"),
+            })
+        })
+        .collect();
+    let finding_count = entries
+        .iter()
+        .filter(|entry| entry["dashboard_status"].as_str() == Some("vulnerable"))
+        .count();
+    json!({
+        "id": "ports",
+        "label": "Open ports",
+        "report_path": configuration["report_path"],
+        "status": status,
+        "finding_count": finding_count,
+        "uncovered": entries.iter().filter(|entry| entry["dashboard_status"].as_str() == Some("uncovered")).count(),
+        "unavailable": entries.iter().filter(|entry| entry["dashboard_status"].as_str() == Some("unavailable")).count(),
+        "complete": configuration["complete"].as_bool().unwrap_or(false) && status != "unavailable",
+        "highest_severity": entries.iter().map(|entry| text(entry, "severity")).find(|severity| severity != "unknown").unwrap_or_else(|| "none".into()),
+        "summary": format!("Open ports: {} entries; status {status}", entries.len()),
+        "reason": configuration["reason"],
+        "entries": entries,
+        "artifacts": artifacts,
+        "lines": entries.iter().map(|entry| entry["line"].clone()).collect::<Vec<_>>(),
+    })
+}
+
+/// Reads all normalized reports and returns a unified dashboard JSON value.
+pub fn dashboard_status(report_dir: &Path) -> Value {
+    let mut sections = Vec::new();
+    let mut configuration = None;
+    for (section, label, filename) in REPORT_SECTIONS {
+        let path = report_dir.join(filename);
+        let value = section_dashboard(section, label, &path);
+        if section == "configuration" {
+            configuration = Some(value.clone());
+        }
+        sections.push(value);
+    }
+    if let Some(configuration) = configuration {
+        sections.push(ports_section(&configuration));
+    } else {
+        sections.push(unavailable_section(
+            "ports",
+            "Open ports",
+            &report_dir.join("configuration-cve-report.json"),
+            "configuration report unavailable",
+        ));
+    }
+    json!({
+        "schema": "nanoswarm.dashboard.v1",
+        "report_directory": bounded(&report_dir.to_string_lossy()),
+        "sections": sections,
+        "policy": {
+            "read_only": true,
+            "external_submissions": false,
+            "unknown_is_not_safe": true,
+        },
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::PathBuf;
+
+    /// Writes a made-up normalized report fixture.
+    fn write_report(root: &Path, filename: &str, report: Value) -> PathBuf {
+        let path = root.join(filename);
+        fs::write(&path, serde_json::to_string(&report).unwrap()).unwrap();
+        path
+    }
+
+    /// Created made-up reports verify severity ordering and detailed provenance.
+    #[test]
+    fn dashboard_entries_are_sorted_and_detailed() {
+        let root = std::env::temp_dir().join(format!("nanoswarm-dashboard-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let path = write_report(
+            &root,
+            "omarchy-cve-report.json",
+            json!({
+                "section": "omarchy",
+                "findings": [
+                    {"cve":"CVE-2026-0001","package":"openssl","installed_version":"3.0.0","severity":"high","status":"affected","fix":{"status":"available","fixed_version":"3.0.1"},"source":"Arch Security Tracker","provenance":{"maintainer":"Example Packager","upstream_url":"https://example.test/openssl","repository_url":"https://example.test/repo","contribution_channel":"unknown","sbom_provenance":"unknown"}},
+                    {"cve":"CVE-2026-0002","package":"zlib","installed_version":"1.3","severity":"critical","status":"affected","fix":{"status":"none"},"source":"OSV"}
+                ],
+                "uncovered": [{"package":"pacman","installed_version":"6.0","status":"uncovered","reason":"no matching advisory"}]
+            }),
+        );
+        let section = section_dashboard("omarchy", "Omarchy/AUR packages", &path);
+        assert_eq!(section["status"], "vulnerable");
+        assert_eq!(section["highest_severity"], "critical");
+        assert_eq!(section["entries"][0]["severity"], "critical");
+        assert!(
+            section["entries"][0]["detail"]
+                .as_str()
+                .unwrap()
+                .contains("Fixed version: none")
+        );
+        assert!(
+            section["entries"][1]["detail"]
+                .as_str()
+                .unwrap()
+                .contains("Example Packager")
+        );
+        assert!(
+            section["entries"][1]["detail"]
+                .as_str()
+                .unwrap()
+                .contains("Report:")
+        );
+        assert_eq!(section["artifacts"].as_array().unwrap().len(), 3);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// Missing reports produce explicit unavailable sections and ports state.
+    #[test]
+    fn missing_reports_remain_unavailable() {
+        let root = std::env::temp_dir().join(format!(
+            "nanoswarm-dashboard-missing-{}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let dashboard = dashboard_status(&root);
+        assert!(
+            dashboard["sections"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|section| section["status"] == "unavailable")
+        );
+        assert_eq!(dashboard["sections"].as_array().unwrap().len(), 6);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// Open ports are derived only from listening-port findings.
+    #[test]
+    fn ports_are_filtered_from_configuration() {
+        let root =
+            std::env::temp_dir().join(format!("nanoswarm-dashboard-ports-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        write_report(
+            &root,
+            "configuration-cve-report.json",
+            json!({
+                "section": "configuration",
+                "findings": [
+                    {"cve":"HARDENING-firewall","package":"firewall","configuration":"firewall","severity":"high","status":"affected"},
+                    {"cve":"HARDENING-listening-port","package":"listening-port","configuration":"listening-port","severity":"high","status":"affected"}
+                ],
+                "uncovered": [],
+                "checks": [{"check":"listening-port","status":"available"}]
+            }),
+        );
+        let dashboard = dashboard_status(&root);
+        let ports = dashboard["sections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|section| section["id"] == "ports")
+            .unwrap();
+        assert_eq!(ports["entries"].as_array().unwrap().len(), 1);
+        assert_eq!(ports["entries"][0]["package"], "listening-port");
+        let _ = fs::remove_dir_all(root);
+    }
+}

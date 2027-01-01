@@ -4,6 +4,7 @@
 //! scans artifacts through pinned tools, and aggregates actionable CVE reports.
 
 mod advisories;
+mod dashboard;
 mod guard;
 mod hardening;
 mod hotfix;
@@ -408,6 +409,11 @@ async fn main() -> ExitCode {
         }
     }
 
+    if args.len() == 2 && args[0] == "dashboard-status" {
+        println!("{}", dashboard::dashboard_status(Path::new(&args[1])));
+        return ExitCode::SUCCESS;
+    }
+
     if args.len() == 2 && args[0] == "package-status" {
         println!("{}", view_status::package_status(Path::new(&args[1])));
         return ExitCode::SUCCESS;
@@ -467,7 +473,7 @@ nanoswarm verify-hotfix SECTION PACKAGE BEFORE_PACKAGES AFTER_PACKAGES TRACKER_J
 nanoswarm scan-hardening OUTPUT_JSON | \
 nanoswarm match-package-advisories SECTION TRACKER_JSON OSV_JSON NVD_JSON OUTPUT_JSON | \
 nanoswarm scan-arch-packages TRACKER_JSON OUTPUT_JSON | nanoswarm scan-omarchy-packages TRACKER_JSON OUTPUT_JSON | \
-nanoswarm kernel-view-scan REPORT_DIR | nanoswarm package-status REPORT_JSON | \
+nanoswarm kernel-view-scan REPORT_DIR | nanoswarm package-status REPORT_JSON | nanoswarm dashboard-status REPORT_DIR | \
 nanoswarm write-actionable-report INPUT_REPORT... OUTPUT_JSON | nanoswarm inventory | nanoswarm agent-prompt PROMPT | nanoswarm open-browser HTTPS_URL"
         );
         return ExitCode::from(2);

@@ -6,6 +6,7 @@
   "panel.subtitle": "Vælg et skanningsdæk",
   "panel.detail": "Skrivebeskyttet analyse- og afhjælpningsrapport.",
   "panel.status": "Navigation klar; skanningsbackend spores separat.",
+  "dashboard.loading": "Indlæser samlet artefakt-dashboard.",
   "section.omarchy": "Omarchy-pakker",
   "section.arch": "Arch-pakker",
   "section.kernel": "Kernel-pakker",
