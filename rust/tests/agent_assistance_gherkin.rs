@@ -133,7 +133,11 @@ fn read_runtime_sources(world: &mut AgentAssistanceWorld) {
 
 #[then("agent invocation is explicit and read-only.")]
 fn explicit_read_only(world: &mut AgentAssistanceWorld) {
-    assert!(world.panel.contains("\"nanoswarm\", \"agent-finding\""));
+    assert!(
+        world
+            .panel
+            .contains("root.nanoswarmCommand([\"agent-finding\"")
+    );
     assert!(world.panel.contains("onClicked: root.runAgentForCve"));
     assert!(world.agent.contains("pub fn run_finding"));
     assert!(world.agent.contains("agent_prompt(&prompt)"));

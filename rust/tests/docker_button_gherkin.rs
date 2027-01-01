@@ -44,11 +44,9 @@ fn inspect_generate_button(world: &mut DockerButtonWorld) {
     "the button invokes `nanoswarm scan-local-images` with the report directory and does not invoke Make"
 )]
 fn button_uses_rust_cli(world: &mut DockerButtonWorld) {
-    assert!(
-        world
-            .panel
-            .contains("command: [\"nanoswarm\", \"scan-local-images\", root.reportDirectory()]")
-    );
+    assert!(world.panel.contains(
+        "command: root.nanoswarmCommand([\"scan-local-images\", root.reportDirectory()])"
+    ));
     assert!(!world.panel.contains("command: [\"make\""));
     assert!(world.cli.contains("args[0] == \"scan-local-images\""));
     assert!(world.cli.contains("local_scan::scan_local_images"));

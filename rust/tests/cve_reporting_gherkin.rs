@@ -99,7 +99,11 @@ fn confirmation_required(world: &mut CveReportingWorld) {
             .contains("without explicit per-report user confirmation")
     );
     assert!(!world.reporting.contains("Command::new(\"gh\")"));
-    assert!(world.panel.contains("\"nanoswarm\", \"agent-finding\""));
+    assert!(
+        world
+            .panel
+            .contains("root.nanoswarmCommand([\"agent-finding\"")
+    );
     assert!(
         world
             .readme
@@ -154,7 +158,7 @@ fn reports_use_plugin_storage(world: &mut CveReportingWorld) {
     assert!(
         world
             .panel
-            .contains("../../../../.local/share/nanoswarm/reports")
+            .contains("Quickshell.env(\"HOME\") + \"/.local/share/nanoswarm/reports\"")
     );
     assert!(world.reporting.contains("fs::create_dir_all(parent)"));
     assert!(

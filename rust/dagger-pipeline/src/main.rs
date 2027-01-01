@@ -34,6 +34,7 @@ const GHERKIN_TESTS: &[&str] = &[
     "plugin_security_gherkin",
     "validation_workflow_gherkin",
     "headless_plugin_test_gherkin",
+    "reinstall_cli_gherkin",
 ];
 
 /// Executes a host command with a bounded Omarchy IPC timeout.
@@ -74,6 +75,58 @@ fn headless_preview_command(plugin_dir: &str, output: &str) -> Vec<String> {
 /// Returns the installed plugin directory for the current home directory.
 fn installed_plugin_dir(home: &str) -> String {
     format!("{home}/.config/omarchy/plugins/{PLUGIN_ID}")
+}
+
+/// Builds the locked CLI installation command used by every plugin reinstall.
+fn cli_install_command(plugin_dir: &str, home: &str) -> Vec<String> {
+    vec![
+        "cargo".into(),
+        "install".into(),
+        "--locked".into(),
+        "--path".into(),
+        format!("{plugin_dir}/rust"),
+        "--root".into(),
+        format!("{home}/.local"),
+    ]
+}
+
+/// Returns a bounded command-output fragment for failure diagnostics.
+fn bounded_output(output: &[u8]) -> String {
+    String::from_utf8_lossy(output).chars().take(1000).collect()
+}
+
+/// Executes the real dashboard CLI and validates its JSON, not just its exit status.
+fn verify_dashboard_cli(home: &str, report_dir: &str) -> Result<()> {
+    let path = format!("{home}/.local/bin:{}", env::var("PATH").unwrap_or_default());
+    let output = Command::new("nanoswarm")
+        .env("PATH", path)
+        .args(["dashboard-status", report_dir])
+        .output()?;
+    if !output.status.success() {
+        return Err(eyre!(
+            "dashboard-status failed: stdout={} stderr={}",
+            bounded_output(&output.stdout),
+            bounded_output(&output.stderr)
+        ));
+    }
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).map_err(|error| {
+        eyre!(
+            "invalid dashboard-status JSON: {error}; stderr={}",
+            bounded_output(&output.stderr)
+        )
+    })?;
+    let sections = value
+        .get("sections")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| eyre!("dashboard-status JSON has no sections array"))?;
+    if sections.len() != 6 {
+        return Err(eyre!(
+            "dashboard-status returned {} sections instead of 6",
+            sections.len()
+        ));
+    }
+    println!("dashboard-status: {} sections", sections.len());
+    Ok(())
 }
 
 /// Verifies that the complete reinstall left NanoSwarm installed and enabled.
@@ -132,6 +185,9 @@ fn wait_for_shell() -> Result<()> {
 }
 
 fn run_plugin_reinstall(plugin_dir: &str) -> Result<()> {
+    let home = env::var("HOME").map_err(|_| eyre!("HOME is not set"))?;
+    // Keep the executable used by QML in sync with this plugin worktree.
+    run_host(&cli_install_command(plugin_dir, &home))?;
     run_host(&[
         "omarchy".into(),
         "plugin".into(),
@@ -149,7 +205,8 @@ fn run_plugin_reinstall(plugin_dir: &str) -> Result<()> {
         "--enable".into(),
         "--yes".into(),
     ])?;
-    wait_for_shell()
+    wait_for_shell()?;
+    verify_dashboard_cli(&home, &format!("{home}/.local/share/nanoswarm/reports"))
 }
 
 fn run_plugin_test(plugin_dir: &str) -> Result<()> {
@@ -437,5 +494,26 @@ mod tests {
             installed_plugin_dir("/home/test"),
             "/home/test/.config/omarchy/plugins/io.github.andyholst.nanoswarm"
         );
+    }
+
+    #[test]
+    fn cli_install_command_uses_lockfile_and_local_root() {
+        assert_eq!(
+            cli_install_command("/repo", "/home/test"),
+            vec![
+                "cargo".to_string(),
+                "install".to_string(),
+                "--locked".to_string(),
+                "--path".to_string(),
+                "/repo/rust".to_string(),
+                "--root".to_string(),
+                "/home/test/.local".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn bounded_output_keeps_failure_diagnostics_small() {
+        assert_eq!(bounded_output(&vec![b'x'; 1200]), "x".repeat(1000));
     }
 }

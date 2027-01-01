@@ -25,7 +25,7 @@ Feature: NanoSwarm application runtime boundary acceptance criteria
   Scenario: Dagger validation stages do not execute application runtime commands
     Given the Dagger pipeline
     When rust/dagger-pipeline/src/main.rs is read
-    Then image and package scan stages are absent and the pipeline never invokes nanoswarm
+    Then image and package scan stages are absent and only dashboard validation invokes the CLI
 
   @serial
   Scenario: Runtime boundary is documented
