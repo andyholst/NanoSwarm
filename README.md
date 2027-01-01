@@ -72,6 +72,18 @@ nanoswarm scan-arch-packages ~/.local/share/nanoswarm/reports/arch-tracker.json 
 nanoswarm scan-omarchy-packages ~/.local/share/nanoswarm/reports/arch-tracker.json ~/.local/share/nanoswarm/reports/omarchy-cve-report.json
 ```
 
+To combine local Arch, OSV, and NVD JSON data, run:
+
+```sh
+nanoswarm match-package-advisories arch \
+  ~/.local/share/nanoswarm/reports/arch-tracker.json \
+  ~/.local/share/nanoswarm/reports/osv.json \
+  ~/.local/share/nanoswarm/reports/nvd.json \
+  ~/.local/share/nanoswarm/reports/arch-advisory-report.json
+```
+
+This command reads package metadata and local advisory JSON directly in Rust. Arch and OSV matches use package-manager version semantics; NVD enriches matching CVE identifiers with severity and URLs. NVD package-version matching is explicitly unavailable because NVD records do not provide those ranges. Source failures and uncovered packages are reported rather than treated as safe.
+
 The normalized reports are `docker-cve-report.json`, `arch-cve-report.json`, and `omarchy-cve-report.json`. Package discovery reads Arch `desc` files and Omarchy plugin manifests directly in Rust; the Rust application does not invoke `pacman` or `omarchy plugin list`. Local image scanning invokes the digest-pinned Trivy CLI at `~/.local/share/nanoswarm/reports/.trivy/trivy`. Arch findings use the Arch Security Tracker; packages without a matching advisory are reported as uncovered. Run `nanoswarm inventory` to print a combined inventory with Omarchy packages before Arch packages. Each entry includes package, installed version, source, and an explicit `uncovered` or `unavailable` status. Run `make clean REPORT_DIR=/path/to/reports` manually to remove old raw Trivy files and CVE reports before a new scan.
 
 ## Actionable CVE reports
