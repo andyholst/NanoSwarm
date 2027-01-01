@@ -30,7 +30,7 @@ struct OsvMatch {
 }
 
 /// Reads bounded JSON from an explicit local path.
-fn read_json(path: &Path) -> Result<Value> {
+pub(crate) fn read_json(path: &Path) -> Result<Value> {
     let text =
         fs::read_to_string(path).map_err(|error| eyre!("read {}: {error}", path.display()))?;
     let value: Value =

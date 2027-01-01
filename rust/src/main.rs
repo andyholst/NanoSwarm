@@ -5,6 +5,7 @@
 
 mod advisories;
 mod hardening;
+mod hotfix;
 mod inventory;
 mod local_scan;
 mod packages;
@@ -306,6 +307,27 @@ async fn main() -> ExitCode {
         }
     }
 
+    if args.len() == 10 && args[0] == "verify-hotfix" {
+        let request = hotfix::HotfixRequest {
+            section: args[1].clone(),
+            package_name: args[2].clone(),
+            before_path: args[3].clone(),
+            after_path: args[4].clone(),
+            tracker_path: args[5].clone(),
+            osv_path: args[6].clone(),
+            nvd_path: args[7].clone(),
+            hotfix_version: args[8].clone(),
+            output_dir: args[9].clone(),
+        };
+        match hotfix::write_hotfix_report(request) {
+            Ok(()) => return ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
     if args.len() == 2 && args[0] == "scan-hardening" {
         match hardening::write_hardening_report(&args[1]) {
             Ok(()) => return ExitCode::SUCCESS,
@@ -386,6 +408,7 @@ async fn main() -> ExitCode {
 nanoswarm write-image-report INPUT_JSON OUTPUT_JSON IMAGE | nanoswarm write-local-image-report IMAGES_DIR OUTPUT_JSON | \
 nanoswarm scan-local-images REPORT_DIR | nanoswarm list-cves FILE | nanoswarm cve-detail FILE INDEX | \
 nanoswarm cve-detail-by-id FILE CVE | nanoswarm cve-live CVE | nanoswarm cve-detail-live FILE INDEX | \
+nanoswarm verify-hotfix SECTION PACKAGE BEFORE_PACKAGES AFTER_PACKAGES TRACKER_JSON OSV_JSON NVD_JSON HOTFIX_VERSION OUTPUT_DIR | \
 nanoswarm scan-hardening OUTPUT_JSON | \
 nanoswarm match-package-advisories SECTION TRACKER_JSON OSV_JSON NVD_JSON OUTPUT_JSON | \
 nanoswarm scan-arch-packages TRACKER_JSON OUTPUT_JSON | nanoswarm scan-omarchy-packages TRACKER_JSON OUTPUT_JSON | \
