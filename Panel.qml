@@ -128,7 +128,7 @@ Panel {
   }
 
   function agentPromptForCve(line) {
-    return "Use your agent skills to remediate this NanoSwarm CVE: " + line + ". Read " + root.imageReportPath() + " for full JSON details. Apply the appropriate patch if available; if no fix is published, report that. Do not modify unrelated files."
+    return "Analyze this NanoSwarm CVE read-only: " + line + ". Read " + root.imageReportPath() + " for full JSON details. Produce an actionable report with evidence and remediation guidance. Do not file or modify maintainer issues, packages, configurations, repositories, or any other external target without explicit per-report user confirmation."
   }
 
   function runAgentForCve(line) {

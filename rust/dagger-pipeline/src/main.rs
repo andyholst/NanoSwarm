@@ -13,6 +13,7 @@ const GHERKIN_TESTS: &[&str] = &[
     "trivy_gherkin",
     "docker_button_gherkin",
     "docker_hardening_gherkin",
+    "cve_reporting_gherkin",
     "refactor_gherkin",
     "worktree_cleanup_gherkin",
     "runtime_boundary_gherkin",

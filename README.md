@@ -74,6 +74,20 @@ nanoswarm scan-omarchy-packages ~/.local/share/nanoswarm/reports/arch-tracker.js
 
 The normalized reports are `docker-cve-report.json`, `arch-cve-report.json`, and `omarchy-cve-report.json`. Package discovery reads Arch `desc` files and Omarchy plugin manifests directly in Rust; the Rust application does not invoke `pacman` or `omarchy plugin list`. Local image scanning invokes the digest-pinned Trivy CLI at `~/.local/share/nanoswarm/reports/.trivy/trivy`. Arch findings use the Arch Security Tracker; packages without a matching advisory are reported as uncovered. Run `nanoswarm inventory` to print a combined inventory with Omarchy packages before Arch packages. Each entry includes package, installed version, source, and an explicit `uncovered` or `unavailable` status. Run `make clean REPORT_DIR=/path/to/reports` manually to remove old raw Trivy files and CVE reports before a new scan.
 
+## Actionable CVE reports
+
+Combine any generated normalized reports into one report under NanoSwarm's plugin storage folder:
+
+```sh
+nanoswarm write-actionable-report \
+  ~/.local/share/nanoswarm/reports/docker-cve-report.json \
+  ~/.local/share/nanoswarm/reports/arch-cve-report.json \
+  ~/.local/share/nanoswarm/reports/omarchy-cve-report.json \
+  ~/.local/share/nanoswarm/reports/actionable-cve-report.json
+```
+
+The aggregate groups findings by Critical/High/Medium/Low/Unknown and records each finding's affected artifact origin (image repository/digest/layer/configuration or package/version), severity, advisory/upstream links, remediation evidence, fixed version when known, hotfix-rescan verification pending separate tracking, maintainer, contribution channel, and proposal text for a reproducible upstream submission. Missing provenance is explicitly `unknown`; external submissions remain disabled and every proposed filing requires explicit per-report user confirmation. The panel's Agent action uses the same read-only approval boundary instead of applying patches automatically.
+
 ## Usage
 
 Click the swarm icon in the Omarchy bar to open the full-screen system console. The console provides mouse and keyboard navigation across Omarchy packages, Arch packages, configuration files, Docker images, and open ports. The Rust CLI remains available separately. The widget and panel use `Commons.Translations` and the flat JSON catalog in `i18n/en.json`.

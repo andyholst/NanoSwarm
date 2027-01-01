@@ -1,11 +1,13 @@
 //! NanoSwarm Rust vulnerability-triage CLI and unit tests.
 //!
-//! Parses `name|severity` input, sorts findings, and provides a TNG-style stardate.
+//! Parses `name|severity` input, sorts findings, provides a TNG-style stardate,
+//! scans artifacts through pinned tools, and aggregates actionable CVE reports.
 
 mod inventory;
 mod local_scan;
 mod packages;
 mod pins;
+mod reporting;
 mod scanner;
 
 use std::{
@@ -322,6 +324,20 @@ async fn main() -> ExitCode {
         }
     }
 
+    if args.len() >= 4 && args[0] == "write-actionable-report" {
+        let inputs: Vec<std::path::PathBuf> = args[1..args.len() - 1]
+            .iter()
+            .map(std::path::PathBuf::from)
+            .collect();
+        match reporting::write_actionable_report(&inputs, &args[args.len() - 1]) {
+            Ok(()) => return ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
     if args.len() == 1 && args[0] == "inventory" {
         match inventory::write_package_inventory() {
             Ok(()) => return ExitCode::SUCCESS,
@@ -344,7 +360,12 @@ async fn main() -> ExitCode {
 
     if args.len() > 1 {
         eprintln!(
-            "usage: nanoswarm [FILE] | nanoswarm stardate | nanoswarm parse-image-report FILE | nanoswarm write-image-report INPUT_JSON OUTPUT_JSON IMAGE | nanoswarm write-local-image-report IMAGES_DIR OUTPUT_JSON | nanoswarm scan-local-images REPORT_DIR | nanoswarm list-cves FILE | nanoswarm cve-detail FILE INDEX | nanoswarm cve-detail-by-id FILE CVE | nanoswarm cve-live CVE | nanoswarm cve-detail-live FILE INDEX | nanoswarm scan-arch-packages TRACKER_JSON OUTPUT_JSON | nanoswarm scan-omarchy-packages TRACKER_JSON OUTPUT_JSON | nanoswarm inventory | nanoswarm agent-prompt PROMPT"
+            "usage: nanoswarm [FILE] | nanoswarm stardate | nanoswarm parse-image-report FILE | \
+nanoswarm write-image-report INPUT_JSON OUTPUT_JSON IMAGE | nanoswarm write-local-image-report IMAGES_DIR OUTPUT_JSON | \
+nanoswarm scan-local-images REPORT_DIR | nanoswarm list-cves FILE | nanoswarm cve-detail FILE INDEX | \
+nanoswarm cve-detail-by-id FILE CVE | nanoswarm cve-live CVE | nanoswarm cve-detail-live FILE INDEX | \
+nanoswarm scan-arch-packages TRACKER_JSON OUTPUT_JSON | nanoswarm scan-omarchy-packages TRACKER_JSON OUTPUT_JSON | \
+nanoswarm write-actionable-report INPUT_REPORT... OUTPUT_JSON | nanoswarm inventory | nanoswarm agent-prompt PROMPT"
         );
         return ExitCode::from(2);
     }
