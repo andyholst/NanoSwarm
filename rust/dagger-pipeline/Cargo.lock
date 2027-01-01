@@ -917,6 +917,7 @@ version = "0.0.1"
 dependencies = [
  "dagger-sdk",
  "eyre",
+ "serde_json",
  "tokio",
  "tracing-subscriber",
 ]

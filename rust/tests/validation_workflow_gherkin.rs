@@ -150,8 +150,14 @@ fn plugin_test_stage(world: &mut ValidationWorkflowWorld) {
     assert!(world.pipeline.contains("wait_for_shell"));
     assert!(world.pipeline.contains("OMARCHY_SHELL_IPC_TIMEOUT"));
     assert!(world.pipeline.contains("run_plugin_validate"));
-    assert!(world.pipeline.contains("\"list\".into()"));
-    assert!(world.pipeline.contains("\"--json\".into()"));
+    assert!(world.pipeline.contains("headless_preview_command"));
+    assert!(
+        world
+            .pipeline
+            .contains("run_plugin_validate(&installed_plugin_dir(&home))")
+    );
+    assert!(world.pipeline.contains("verify_plugin_enabled"));
+    assert!(world.pipeline.contains("serde_json::from_slice"));
     assert!(world.makefile.contains("plugin-test: dagger-version-check"));
 }
 

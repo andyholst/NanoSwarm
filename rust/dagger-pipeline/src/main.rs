@@ -33,6 +33,7 @@ const GHERKIN_TESTS: &[&str] = &[
     "scanner_quality_gherkin",
     "plugin_security_gherkin",
     "validation_workflow_gherkin",
+    "headless_plugin_test_gherkin",
 ];
 
 /// Executes a host command with a bounded Omarchy IPC timeout.
@@ -50,6 +51,56 @@ fn run_host(args: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// Builds an Omarchy preview command that always uses Qt's offscreen backend.
+/// Keep the Hyprland instance signature intact: Omarchy's helper probes
+/// `hyprctl monitors -j`, and unsetting it produces non-JSON output. Qt's
+/// offscreen and software backends force headless rendering without breaking
+/// that probe.
+fn headless_preview_command(plugin_dir: &str, output: &str) -> Vec<String> {
+    vec![
+        "env".into(),
+        "QT_QPA_PLATFORM=offscreen".into(),
+        "QT_QUICK_BACKEND=software".into(),
+        "omarchy".into(),
+        "agent".into(),
+        "look".into(),
+        "plugin".into(),
+        plugin_dir.into(),
+        "--out".into(),
+        output.into(),
+    ]
+}
+
+/// Returns the installed plugin directory for the current home directory.
+fn installed_plugin_dir(home: &str) -> String {
+    format!("{home}/.config/omarchy/plugins/{PLUGIN_ID}")
+}
+
+/// Verifies that the complete reinstall left NanoSwarm installed and enabled.
+fn verify_plugin_enabled() -> Result<()> {
+    let output = Command::new("omarchy")
+        .args(["plugin", "list", "--json"])
+        .env("OMARCHY_SHELL_IPC_TIMEOUT", "30s")
+        .output()?;
+    if !output.status.success() {
+        return Err(eyre!(
+            "omarchy plugin list failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    let plugins: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout)
+        .map_err(|error| eyre!("invalid omarchy plugin list JSON: {error}"))?;
+    let enabled = plugins.iter().any(|plugin| {
+        plugin.get("id").and_then(|value| value.as_str()) == Some(PLUGIN_ID)
+            && plugin.get("enabled").and_then(|value| value.as_bool()) == Some(true)
+    });
+    if !enabled {
+        return Err(eyre!("{PLUGIN_ID} is not installed and enabled"));
+    }
+    print!("{}", String::from_utf8_lossy(&output.stdout));
+    Ok(())
+}
+
 fn run_plugin_validate(plugin_dir: &str) -> Result<()> {
     run_host(&[
         "omarchy".into(),
@@ -57,15 +108,10 @@ fn run_plugin_validate(plugin_dir: &str) -> Result<()> {
         "validate".into(),
         plugin_dir.into(),
     ])?;
-    run_host(&[
-        "omarchy".into(),
-        "agent".into(),
-        "look".into(),
-        "plugin".into(),
-        plugin_dir.into(),
-        "--out".into(),
-        format!("{plugin_dir}/preview.png"),
-    ])
+    run_host(&headless_preview_command(
+        plugin_dir,
+        &format!("{plugin_dir}/preview.png"),
+    ))
 }
 
 /// Waits for the existing Omarchy shell IPC endpoint to become ready.
@@ -108,13 +154,9 @@ fn run_plugin_reinstall(plugin_dir: &str) -> Result<()> {
 
 fn run_plugin_test(plugin_dir: &str) -> Result<()> {
     run_plugin_reinstall(plugin_dir)?;
-    run_plugin_validate(plugin_dir)?;
-    run_host(&[
-        "omarchy".into(),
-        "plugin".into(),
-        "list".into(),
-        "--json".into(),
-    ])
+    let home = env::var("HOME").map_err(|_| eyre!("HOME is not set"))?;
+    run_plugin_validate(&installed_plugin_dir(&home))?;
+    verify_plugin_enabled()
 }
 
 fn run_qml_lint(plugin_dir: &str) -> Result<()> {
@@ -140,15 +182,10 @@ fn run_qml_lint(plugin_dir: &str) -> Result<()> {
         run_host(&args)
     } else {
         println!("qmllint unavailable; using omarchy agent look plugin instead");
-        run_host(&[
-            "omarchy".into(),
-            "agent".into(),
-            "look".into(),
-            "plugin".into(),
-            plugin_dir.into(),
-            "--out".into(),
-            format!("{plugin_dir}/preview.png"),
-        ])
+        run_host(&headless_preview_command(
+            plugin_dir,
+            &format!("{plugin_dir}/preview.png"),
+        ))
     }
 }
 
@@ -184,9 +221,19 @@ async fn main() -> Result<()> {
     let stage = args.first().cloned().unwrap_or_else(|| "test".into());
     let plugin_dir = args.get(1).cloned().unwrap_or_else(|| ".".into());
     let install_root = args.get(2).cloned().unwrap_or_else(|| ".install".into());
+    let pipeline_manifest = format!("{}/Cargo.toml", env!("CARGO_MANIFEST_DIR"));
+
+    if stage == "test" {
+        run_host(&[
+            "cargo".into(),
+            "test".into(),
+            "--locked".into(),
+            "--manifest-path".into(),
+            pipeline_manifest.clone(),
+        ])?;
+    }
 
     if stage == "lint" {
-        let pipeline_manifest = format!("{}/Cargo.toml", env!("CARGO_MANIFEST_DIR"));
         run_host(&[
             "cargo".into(),
             "fmt".into(),
@@ -371,5 +418,24 @@ mod tests {
     fn run_host_checks_command_exit_status() {
         assert!(run_host(&["sh".into(), "-c".into(), "exit 0".into()]).is_ok());
         assert!(run_host(&["sh".into(), "-c".into(), "exit 7".into()]).is_err());
+    }
+
+    #[test]
+    fn headless_preview_command_forces_offscreen_rendering() {
+        let command = headless_preview_command("/repo", "/repo/preview.png");
+        assert!(command.contains(&"QT_QPA_PLATFORM=offscreen".into()));
+        assert!(command.contains(&"QT_QUICK_BACKEND=software".into()));
+        assert!(!command.contains(&"-u".into()));
+        assert!(!command.contains(&"HYPRLAND_INSTANCE_SIGNATURE".into()));
+        assert!(command.contains(&"omarchy".into()));
+        assert!(command.contains(&"/repo/preview.png".into()));
+    }
+
+    #[test]
+    fn installed_plugin_dir_uses_the_plugin_id() {
+        assert_eq!(
+            installed_plugin_dir("/home/test"),
+            "/home/test/.config/omarchy/plugins/io.github.andyholst.nanoswarm"
+        );
     }
 }

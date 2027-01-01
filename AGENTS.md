@@ -34,6 +34,9 @@ NanoSwarm is an Omarchy 4.5/4.6+ shell plugin with a Rust backend. Use `skills/o
 
 ## Validation before commit or PR
 
+- Before creating or updating a PR, and after every commit intended for that PR, run `make plugin-test` from the issue worktree. It must completely remove, reinstall, and enable `io.github.andyholst.nanoswarm`; validate the installed plugin; render its real QML with `omarchy agent look plugin` forced offscreen; and verify that `omarchy plugin list --json` reports the plugin enabled. Unit/source checks or an on-screen preview are not sufficient.
+- The preview-only path must skip layer-shell panels because Omarchy cannot instantiate them offscreen; the real shell must still load `Panel.qml` normally.
+
 For every PR, run the complete suite rather than only the tests touched by the change:
 
 ```sh
@@ -47,7 +50,7 @@ make plugin-test
 make hook-check
 ```
 
-`make plugin-test` removes and reinstalls the plugin, enables it, validates and renders it, and verifies it with `omarchy plugin list --json`. Every target invokes `dagger run` to execute the Rust pipeline; do not bypass Dagger by calling Cargo or Omarchy directly in the Makefile. All Makefile stages are defined in the Rust Dagger SDK pipeline at `rust/dagger-pipeline` and invoked through `dagger run`; the Makefile does not call stage commands directly. Rust coverage includes unit tests in `rust/src/main.rs` and CLI integration tests in `rust/tests/cli.rs`. Omarchy coverage includes plugin validation, preview rendering, installation, enablement, and plugin listing.
+`make plugin-test` removes and reinstalls the plugin, enables it, validates the installed plugin, renders it headlessly, and verifies with `omarchy plugin list --json` that it is enabled. Every target invokes `dagger run` to execute the Rust pipeline; do not bypass Dagger by calling Cargo or Omarchy directly in the Makefile. All Makefile stages are defined in the Rust Dagger SDK pipeline at `rust/dagger-pipeline` and invoked through `dagger run`; the Makefile does not call stage commands directly. Rust coverage includes unit tests in `rust/src/main.rs` and CLI integration tests in `rust/tests/cli.rs`. Omarchy coverage includes plugin validation, headless preview rendering, installation, enablement, and plugin listing.
 
 `make dagger-version-check` verifies the expected Dagger CLI version and the pinned `dagger-sdk` version before any stage runs. Use exactly one `0.0.1` patch increment per PR, not per commit; a new package whose files are absent from upstream `main` starts at `0.0.1`. Update both `rust/Cargo.toml` and `manifest.json`. Let Cargo update `rust/Cargo.lock`. If `qmllint` is unavailable, the lint target uses `omarchy agent look plugin`; state plainly that `qmllint` was not run. Never claim a check that was not run. Keep changes on a branch and open a PR; do not push directly to `main` or merge without user approval.
 
