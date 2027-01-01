@@ -61,6 +61,8 @@ Parse and sort the raw report with the Rust CLI:
 nanoswarm parse-image-report ~/.local/share/nanoswarm/reports/report.json
 ```
 
+Local Docker findings record image repository, digest, target layer, package, severity, CVE/advisory, fixed version, and source. Provenance is `known` only when a digest reference is available; otherwise `provenance_status` and digest are explicitly `unknown`, and maintainer is `unknown`. Validation images prefer digest-pinned Chainguard Wolfi/Rust images; Alpine is only a local test fallback.
+
 ## Package scanning
 
 Package scans also invoke the installed CLI directly. With an Arch Security Tracker JSON at `~/.local/share/nanoswarm/reports/arch-tracker.json`, run:

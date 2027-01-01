@@ -7,6 +7,9 @@ use serde_json::{Value, json};
 #[derive(Debug, Eq, PartialEq)]
 pub struct ImageFinding {
     pub image: String,
+    pub repository: String,
+    pub digest: String,
+    pub layer: String,
     pub package: String,
     pub installed_version: String,
     pub cve: String,
@@ -16,8 +19,20 @@ pub struct ImageFinding {
     pub source: String,
 }
 
+/// Returns repository and digest metadata, using explicit unknown values when unavailable.
+fn image_metadata(image: &str) -> (String, String) {
+    if let Some((repository, digest)) = image.split_once("@sha256:") {
+        (repository.to_string(), format!("sha256:{digest}"))
+    } else if let Some(digest) = image.strip_prefix("sha256:") {
+        ("unknown".into(), format!("sha256:{digest}"))
+    } else {
+        (image.to_string(), "unknown".into())
+    }
+}
+
 /// Parses Trivy JSON results into normalized image findings.
 pub fn parse_trivy_json(image: &str, json: &str) -> Result<Vec<ImageFinding>, String> {
+    let (repository, digest) = image_metadata(image);
     let root: Value =
         serde_json::from_str(json).map_err(|error| format!("invalid Trivy JSON: {error}"))?;
     let results = root
@@ -72,6 +87,9 @@ pub fn parse_trivy_json(image: &str, json: &str) -> Result<Vec<ImageFinding>, St
                 .unwrap_or_default();
             findings.push(ImageFinding {
                 image: target.to_string(),
+                repository: repository.clone(),
+                digest: digest.clone(),
+                layer: target.to_string(),
                 package,
                 installed_version,
                 cve: cve.to_string(),
@@ -112,10 +130,26 @@ pub fn normalized_image_report(image: &str, findings: &[ImageFinding]) -> Value 
                     "reason": "no fixed version published",
                 }),
             };
+            let provenance_status = if finding.digest == "unknown" {
+                "unknown"
+            } else {
+                "known"
+            };
+            let advisory_url = finding
+                .references
+                .first()
+                .cloned()
+                .unwrap_or_else(|| format!("https://nvd.nist.gov/vuln/{}", finding.cve));
             json!({
                 "cve": finding.cve,
                 "package": finding.package,
                 "installed_version": finding.installed_version,
+                "repository": finding.repository,
+                "digest": finding.digest,
+                "layer": finding.layer,
+                "provenance_status": provenance_status,
+                "maintainer": "unknown",
+                "advisory_url": advisory_url,
                 "severity": format!("{:?}", finding.severity).to_ascii_lowercase(),
                 "status": "affected",
                 "fix": fix,
@@ -146,9 +180,20 @@ pub fn write_image_report(input_path: &str, output_path: &str, image: &str) -> R
         .map_err(|error| format!("write normalized report {output_path}: {error}"))
 }
 
-/// Combines per-image Trivy reports into one Docker report without replacing plugin files.
+/// Returns the Docker finding severity rank for combined-report sorting.
+fn severity_rank(value: &Value) -> u8 {
+    match value["severity"].as_str().unwrap_or_default() {
+        "critical" => 0,
+        "high" => 1,
+        "medium" => 2,
+        "low" => 3,
+        _ => 4,
+    }
+}
+
+/// Combines normalized per-image reports without losing repository or provenance metadata.
 pub fn write_local_image_report(images_dir: &str, output_path: &str) -> Result<(), String> {
-    let mut findings = Vec::new();
+    let mut finding_values: Vec<Value> = Vec::new();
     for entry in std::fs::read_dir(images_dir)
         .map_err(|error| format!("read local image reports {images_dir}: {error}"))?
     {
@@ -157,21 +202,59 @@ pub fn write_local_image_report(images_dir: &str, output_path: &str) -> Result<(
         if !image_dir.is_dir() {
             continue;
         }
-        let raw_path = image_dir.join("report.json");
-        if !raw_path.is_file() {
+        let normalized_path = image_dir.join("docker-cve-report.json");
+        if !normalized_path.is_file() {
             continue;
         }
-        let image = image_dir
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("local Docker image")
-            .to_string();
-        let json_text = std::fs::read_to_string(&raw_path)
-            .map_err(|error| format!("read Trivy report {}: {error}", raw_path.display()))?;
-        findings.extend(parse_trivy_json(&image, &json_text)?);
+        let json_text = std::fs::read_to_string(&normalized_path).map_err(|error| {
+            format!(
+                "read normalized report {}: {error}",
+                normalized_path.display()
+            )
+        })?;
+        let report: Value = serde_json::from_str(&json_text).map_err(|error| {
+            format!(
+                "parse normalized report {}: {error}",
+                normalized_path.display()
+            )
+        })?;
+        let findings = report["findings"].as_array().ok_or_else(|| {
+            format!(
+                "normalized report {} has no findings array",
+                normalized_path.display()
+            )
+        })?;
+        finding_values.extend(findings.iter().cloned());
     }
-    let findings = triage_findings(findings);
-    let report = normalized_image_report("local Docker images", &findings);
+    finding_values.sort_by(|a, b| {
+        severity_rank(a)
+            .cmp(&severity_rank(b))
+            .then_with(|| {
+                a["image"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .cmp(b["image"].as_str().unwrap_or_default())
+            })
+            .then_with(|| {
+                a["package"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .cmp(b["package"].as_str().unwrap_or_default())
+            })
+            .then_with(|| {
+                a["cve"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .cmp(b["cve"].as_str().unwrap_or_default())
+            })
+    });
+    let report = json!({
+        "schema": "nanoswarm.cve-report.v1",
+        "section": "docker",
+        "source": {"type": "docker-image", "image": "local Docker images", "scanner": "trivy"},
+        "findings": finding_values,
+        "uncovered": [],
+    });
     let pretty = serde_json::to_string_pretty(&report)
         .map_err(|error| format!("serialize local image report: {error}"))?;
     std::fs::write(output_path, pretty)
@@ -195,6 +278,28 @@ mod tests {
             vec!["https://example.test/CVE-2026-0001"]
         );
         assert_eq!(findings[0].source, "trivy");
+    }
+
+    /// Records repository, digest, layer, and explicit unknown provenance metadata.
+    #[test]
+    fn image_metadata_and_provenance_are_explicit() {
+        let json = r#"[{"Target":"archlinux/base","Vulnerabilities":[{"VulnerabilityID":"CVE-2026-0001","Severity":"HIGH","PkgName":"openssl","References":["https://example.test/CVE-2026-0001"]}]}]"#;
+        let findings = parse_trivy_json("archlinux@sha256:abc123", json).unwrap();
+        assert_eq!(findings[0].repository, "archlinux");
+        assert_eq!(findings[0].digest, "sha256:abc123");
+        assert_eq!(findings[0].layer, "archlinux/base");
+        let report = normalized_image_report("archlinux@sha256:abc123", &findings);
+        let finding = &report["findings"][0];
+        assert_eq!(finding["provenance_status"], "known");
+        assert_eq!(finding["maintainer"], "unknown");
+        assert_eq!(
+            finding["advisory_url"],
+            "https://example.test/CVE-2026-0001"
+        );
+        let unknown = parse_trivy_json("archlinux:latest", json).unwrap();
+        let report = normalized_image_report("archlinux:latest", &unknown);
+        assert_eq!(report["findings"][0]["digest"], "unknown");
+        assert_eq!(report["findings"][0]["provenance_status"], "unknown");
     }
 
     #[test]
@@ -270,6 +375,7 @@ mod tests {
         assert!(parse_trivy_json("older/arch:latest", "not JSON").is_err());
     }
 
+    /// Combines normalized image reports while preserving metadata.
     #[test]
     fn write_local_image_report_combines_images() {
         let root =
@@ -279,14 +385,28 @@ mod tests {
         let second = images_dir.join("image-b");
         std::fs::create_dir_all(&first).unwrap();
         std::fs::create_dir_all(&second).unwrap();
+        let first_raw = first.join("report.json");
+        let second_raw = second.join("report.json");
         std::fs::write(
-            first.join("report.json"),
+            &first_raw,
             r#"[{"Target":"image-a:latest","Vulnerabilities":[{"VulnerabilityID":"CVE-2026-0001","Severity":"HIGH","PkgName":"openssl"}]}]"#,
         )
         .unwrap();
         std::fs::write(
-            second.join("report.json"),
+            &second_raw,
             r#"[{"Target":"image-b:latest","Vulnerabilities":[{"VulnerabilityID":"CVE-2026-0002","Severity":"LOW","PkgName":"zlib"}]}]"#,
+        )
+        .unwrap();
+        write_image_report(
+            first_raw.to_str().unwrap(),
+            first.join("docker-cve-report.json").to_str().unwrap(),
+            "image-a@sha256:abc123",
+        )
+        .unwrap();
+        write_image_report(
+            second_raw.to_str().unwrap(),
+            second.join("docker-cve-report.json").to_str().unwrap(),
+            "image-b@sha256:def456",
         )
         .unwrap();
         let report_path = root.join("docker-cve-report.json");
@@ -302,6 +422,11 @@ mod tests {
             .collect();
         assert!(images.contains(&"image-a:latest"));
         assert!(images.contains(&"image-b:latest"));
+        assert!(findings.iter().all(|finding| {
+            finding["repository"].is_string()
+                && finding["digest"].is_string()
+                && finding["provenance_status"] == "known"
+        }));
         let _ = std::fs::remove_dir_all(root);
     }
 }

@@ -30,9 +30,9 @@ fn normalize_image_id(id: &str) -> Result<String, String> {
 
 /// Selects a repository or digest reference accepted by Docker's image export API.
 fn image_reference(repo_tags: &[String], repo_digests: &[String], image_id: &str) -> String {
-    repo_tags
+    repo_digests
         .first()
-        .or_else(|| repo_digests.first())
+        .or_else(|| repo_tags.first())
         .cloned()
         .unwrap_or_else(|| format!("sha256:{image_id}"))
 }
@@ -85,7 +85,7 @@ async fn local_images(docker: &Docker) -> Result<Vec<(String, String)>, String> 
 }
 
 /// Exports one Docker image archive directly through the Docker API.
-async fn export_image(
+pub(crate) async fn export_image(
     docker: &Docker,
     image_reference: &str,
     tarball: &Path,
@@ -159,7 +159,7 @@ pub async fn scan_local_images(report_dir: &str) -> Result<(), String> {
         scanner::write_image_report(
             &raw_report.to_string_lossy(),
             &normalized_report.to_string_lossy(),
-            &image_id,
+            &image_reference,
         )?;
     }
 
@@ -204,6 +204,14 @@ mod tests {
         );
         assert_eq!(
             image_reference(&[], &["archlinux@sha256:abc123".to_string()], "abc123"),
+            "archlinux@sha256:abc123"
+        );
+        assert_eq!(
+            image_reference(
+                &["archlinux:latest".to_string()],
+                &["archlinux@sha256:abc123".to_string()],
+                "abc123"
+            ),
             "archlinux@sha256:abc123"
         );
         assert_eq!(image_reference(&[], &[], "abc123"), "sha256:abc123");
