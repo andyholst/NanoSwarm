@@ -208,7 +208,7 @@ fn docker_section_displays_report(world: &mut TrivyWorld) {
     assert!(
         world
             .panel
-            .contains("../../../../.local/share/nanoswarm/reports")
+            .contains("Quickshell.env(\"HOME\") + \"/.local/share/nanoswarm/reports\"")
     );
     assert!(
         world

@@ -12,6 +12,8 @@ Panel {
 
   property var anchorItem: null
   property var panelOwner: null
+  property bool testMode: false
+  readonly property bool previewMode: moduleName === "preview" || testMode || Quickshell.env("NANOSWARM_TEST_MODE") === "1"
 
   function open() {
     root.controller.show()
@@ -51,6 +53,10 @@ Panel {
   property bool hardeningScanRunning: false
   property bool allViewsScanRunning: false
   property string allViewsError: ""
+  property string scanStdout: ""
+  property string scanStderr: ""
+  property int scanExitCode: -1
+  property string scanCommand: ""
   property var packageReportLines: []
   property var dashboardEntries: []
   property string dashboardSummary: ""
@@ -141,7 +147,13 @@ Panel {
   }
 
   function reportDirectory() {
-    return String(Qt.resolvedUrl("../../../../.local/share/nanoswarm/reports")).replace("file://", "")
+    var override = Quickshell.env("NANOSWARM_REPORT_DIR")
+    if (override !== "") return override
+    return Quickshell.env("HOME") + "/.local/share/nanoswarm/reports"
+  }
+
+  function nanoswarmCommand(command) {
+    return [Quickshell.env("HOME") + "/.local/bin/nanoswarm"].concat(command)
   }
 
   function imageReportPath() {
@@ -163,9 +175,9 @@ Panel {
   function packageScanCommand() {
     var section = root.sections[root.selectedIndex]
     var directory = root.reportDirectory()
-    if (section === "omarchy") return ["nanoswarm", "scan-omarchy-packages", directory + "/arch-tracker.json", directory + "/omarchy-cve-report.json"]
-    if (section === "arch") return ["nanoswarm", "scan-arch-packages", directory + "/arch-tracker.json", directory + "/arch-cve-report.json"]
-    if (section === "kernel") return ["nanoswarm", "kernel-view-scan", directory]
+    if (section === "omarchy") return ["scan-omarchy-packages", directory + "/arch-tracker.json", directory + "/omarchy-cve-report.json"]
+    if (section === "arch") return ["scan-arch-packages", directory + "/arch-tracker.json", directory + "/arch-cve-report.json"]
+    if (section === "kernel") return ["kernel-view-scan", directory]
     return []
   }
 
@@ -243,7 +255,7 @@ Panel {
       root.imageReportError = "The selected finding has no valid report row."
       return
     }
-    agentProcess.command = ["nanoswarm", "agent-finding", reportPath, section, String(index)]
+    agentProcess.command = root.nanoswarmCommand(["agent-finding", reportPath, section, String(index)])
     agentProcess.running = false
     root.closeImageReportDetail()
     root.close()
@@ -357,25 +369,16 @@ Panel {
   }
 
   Component.onCompleted: {
-    panel.ensureContent()
+    if (panelLoader.item) panelLoader.item.ensureContent()
     root.refreshGuardStatus()
     if (root.sections[root.selectedIndex] === "docker") root.refreshImageReport()
     if (root.isPackageView(root.sections[root.selectedIndex])) root.refreshPackageReport()
     else root.refreshDashboard()
   }
 
-  KeyboardPanel {
-    id: panel
-    anchorItem: root.anchorItem
-    owner: root.panelOwner
-    bar: root.bar
-    open: root.opened
-    centerOnBar: true
-    focusTarget: panel.loadedContent
-    contentWidth: panel.fittedContentWidth(Math.max(Style.space(560), panel.availableCardWidth))
-    contentHeight: panel.fittedContentHeight(Math.max(Style.space(480), panel.availableCardHeight))
-
-    content: PanelKeyCatcher {
+  Component {
+    id: panelContentComponent
+    PanelKeyCatcher {
       id: keyCatcher
       anchors.fill: parent
       implicitHeight: Style.space(480)
@@ -482,6 +485,7 @@ Panel {
             }
 
             MouseArea {
+              objectName: "allViewsScanButton"
               anchors.fill: parent
               onClicked: root.scanAllViews()
             }
@@ -597,6 +601,7 @@ Panel {
               }
 
               MouseArea {
+                objectName: "packageScanButton"
                 anchors.fill: parent
                 onClicked: root.scanPackageView()
               }
@@ -623,6 +628,7 @@ Panel {
               }
 
               MouseArea {
+                objectName: "hardeningScanButton"
                 anchors.fill: parent
                 onClicked: root.scanHardeningView()
               }
@@ -649,6 +655,7 @@ Panel {
               }
 
               MouseArea {
+                objectName: "dockerScanButton"
                 anchors.fill: parent
                 onClicked: root.generateCveReports()
               }
@@ -824,8 +831,12 @@ Panel {
     }
   }
 
-  OverlayWindow {
-    id: imageReportWindow
+  Loader {
+    id: imageReportWindowLoader
+    active: !root.previewMode
+    sourceComponent: Component {
+      OverlayWindow {
+        id: imageReportWindow
     shown: root.selectedImageReportLine !== ""
     shownKeyboardFocus: WlrKeyboardFocus.Exclusive
     WlrLayershell.namespace: "nanoswarm-cve-detail"
@@ -981,19 +992,56 @@ Panel {
       }
     }
   }
+    }
+  }
+
+  Loader {
+    id: contentLoader
+    active: root.previewMode
+    sourceComponent: panelContentComponent
+    anchors.fill: parent
+  }
+
+  Loader {
+    id: panelLoader
+    active: !root.previewMode
+    sourceComponent: Component {
+      KeyboardPanel {
+        id: panel
+        anchorItem: root.anchorItem
+        owner: root.panelOwner
+        bar: root.bar
+        open: root.opened
+        centerOnBar: true
+        focusTarget: panel.loadedContent
+        contentWidth: panel.fittedContentWidth(Math.max(Style.space(560), panel.availableCardWidth))
+        contentHeight: panel.fittedContentHeight(Math.max(Style.space(480), panel.availableCardHeight))
+        content: panelContentComponent
+      }
+    }
+  }
+
+  readonly property Item previewContent: contentLoader.item
 
   Process {
     id: cveReportGenerationProcess
-    command: ["nanoswarm", "scan-local-images", root.reportDirectory()]
+    command: root.nanoswarmCommand(["scan-local-images", root.reportDirectory()])
+    stdout: StdioCollector {
+      id: cveGenerationOutput
+      waitForEnd: true
+      onStreamFinished: root.scanStdout = text
+    }
     stderr: StdioCollector {
       id: cveGenerationError
       waitForEnd: true
       onStreamFinished: {
         var value = text.trim()
+        root.scanStderr = text
         root.imageReportError = value.length > 200 ? value.substring(value.length - 200) : value
       }
     }
     onExited: function(exitCode) {
+      root.scanExitCode = exitCode
       root.cveReportsGenerating = false
       if (exitCode === 0) {
         root.reportStatus = "generated"
@@ -1010,7 +1058,7 @@ Panel {
 
   Process {
     id: browserOpenProcess
-    command: ["nanoswarm", "open-browser", root.detailBrowserUrl]
+    command: root.nanoswarmCommand(["open-browser", root.detailBrowserUrl])
     stderr: StdioCollector {
       id: browserOpenError
       waitForEnd: true
@@ -1026,9 +1074,9 @@ Panel {
 
   Process {
     id: imageDetailProcess
-    command: root.selectedImageReportIndex >= 0
-      ? ["nanoswarm", "cve-detail-live", root.imageReportPath(), String(root.selectedImageReportIndex)]
-      : ["nanoswarm", "cve-live", root.selectedImageReportCve]
+    command: root.nanoswarmCommand(root.selectedImageReportIndex >= 0
+      ? ["cve-detail-live", root.imageReportPath(), String(root.selectedImageReportIndex)]
+      : ["cve-live", root.selectedImageReportCve])
     stdout: StdioCollector {
       id: imageDetailOutput
       waitForEnd: true
@@ -1050,12 +1098,12 @@ Panel {
 
   Process {
     id: agentProcess
-    command: ["nanoswarm", "agent-prompt", "Inspect the selected NanoSwarm CVE."]
+    command: root.nanoswarmCommand(["agent-prompt", "Inspect the selected NanoSwarm CVE."])
   }
 
   Process {
     id: imageReportProcess
-    command: ["nanoswarm", "list-cves", root.imageReportPath()]
+    command: root.nanoswarmCommand(["list-cves", root.imageReportPath()])
     stdout: StdioCollector {
       id: imageReportOutput
       waitForEnd: true
@@ -1076,7 +1124,7 @@ Panel {
 
   Process {
     id: stardateProcess
-    command: ["nanoswarm", "stardate"]
+    command: root.nanoswarmCommand(["stardate"])
     stdout: StdioCollector {
       id: stardateOutput
       waitForEnd: true
@@ -1102,16 +1150,23 @@ Panel {
 
   Process {
     id: hardeningScanProcess
-    command: ["nanoswarm", "scan-hardening", root.reportDirectory() + "/configuration-cve-report.json"]
+    command: root.nanoswarmCommand(["scan-hardening", root.reportDirectory() + "/configuration-cve-report.json"])
+    stdout: StdioCollector {
+      id: hardeningScanOutput
+      waitForEnd: true
+      onStreamFinished: root.scanStdout = text
+    }
     stderr: StdioCollector {
       id: hardeningScanError
       waitForEnd: true
       onStreamFinished: {
         var value = text.trim()
+        root.scanStderr = text
         root.dashboardError = value.length > 200 ? value.substring(value.length - 200) : value
       }
     }
     onExited: function(exitCode) {
+      root.scanExitCode = exitCode
       root.hardeningScanRunning = false
       if (exitCode === 0) {
         root.dashboardError = ""
@@ -1127,11 +1182,12 @@ Panel {
 
   Process {
     id: allViewsScanProcess
-    command: ["nanoswarm", "scan-all-views", root.reportDirectory()]
+    command: root.nanoswarmCommand(["scan-all-views", root.reportDirectory()])
     stdout: StdioCollector {
       id: allViewsOutput
       waitForEnd: true
       onStreamFinished: {
+        root.scanStdout = text
         try {
           var value = JSON.parse(text)
           var views = Array.isArray(value.views) ? value.views : []
@@ -1149,10 +1205,12 @@ Panel {
       waitForEnd: true
       onStreamFinished: {
         var value = text.trim()
+        root.scanStderr = text
         root.allViewsError = value.length > 200 ? value.substring(value.length - 200) : value
       }
     }
     onExited: function(exitCode) {
+      root.scanExitCode = exitCode
       root.allViewsScanRunning = false
       if (exitCode !== 0 && root.allViewsError === "") root.allViewsError = strings.t("status.scanFailed")
       root.refreshDashboard()
@@ -1163,16 +1221,23 @@ Panel {
 
   Process {
     id: packageScanProcess
-    command: root.packageScanCommand()
+    command: root.nanoswarmCommand(root.packageScanCommand())
+    stdout: StdioCollector {
+      id: packageScanOutput
+      waitForEnd: true
+      onStreamFinished: root.scanStdout = text
+    }
     stderr: StdioCollector {
       id: packageScanError
       waitForEnd: true
       onStreamFinished: {
         var value = text.trim()
+        root.scanStderr = text
         root.packageReportError = value.length > 200 ? value.substring(value.length - 200) : value
       }
     }
     onExited: function(exitCode) {
+      root.scanExitCode = exitCode
       root.packageScanRunning = false
       if (exitCode === 0) {
         root.packageReportError = ""
@@ -1188,7 +1253,7 @@ Panel {
 
   Process {
     id: packageStatusProcess
-    command: ["nanoswarm", "package-status", root.packageReportPath()]
+    command: root.nanoswarmCommand(["package-status", root.packageReportPath()])
     stdout: StdioCollector {
       id: packageStatusOutput
       waitForEnd: true
@@ -1220,7 +1285,7 @@ Panel {
 
   Process {
     id: dashboardStatusProcess
-    command: ["nanoswarm", "dashboard-status", root.reportDirectory()]
+    command: root.nanoswarmCommand(["dashboard-status", root.reportDirectory()])
     stdout: StdioCollector {
       id: dashboardStatusOutput
       waitForEnd: true
@@ -1263,7 +1328,7 @@ Panel {
 
   Process {
     id: guardStatusProcess
-    command: ["nanoswarm", "guard-status", root.reportDirectory()]
+    command: root.nanoswarmCommand(["guard-status", root.reportDirectory()])
     stdout: StdioCollector {
       id: guardStatusOutput
       waitForEnd: true

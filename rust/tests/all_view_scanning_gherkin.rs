@@ -300,7 +300,7 @@ fn global_action(world: &mut AllViewScanningWorld) {
     assert!(
         world
             .panel
-            .contains("[\"nanoswarm\", \"scan-all-views\", root.reportDirectory()]")
+            .contains("root.nanoswarmCommand([\"scan-all-views\", root.reportDirectory()])")
     );
     for needle in [
         "write_omarchy_report",

@@ -30,7 +30,7 @@ Test mapping: `rust/tests/runtime_boundary_gherkin.rs` and `Makefile`.
 
 Given the Dagger pipeline
 When `rust/dagger-pipeline/src/main.rs` is read
-Then image and package scan stages are absent and the pipeline never invokes `nanoswarm`
+Then image and package scan stages are absent and only dashboard validation invokes the CLI
 
 Test mapping: `rust/tests/runtime_boundary_gherkin.rs` and `rust/dagger-pipeline/src/main.rs`.
 

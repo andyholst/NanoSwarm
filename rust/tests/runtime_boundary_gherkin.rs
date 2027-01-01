@@ -45,12 +45,20 @@ fn read_panel(world: &mut RuntimeBoundaryWorld) {
 #[then("image scanning and agent prompts invoke nanoswarm directly without Make or Dagger")]
 fn runtime_uses_installed_cli(world: &mut RuntimeBoundaryWorld) {
     assert!(
-        world.panel.contains("\"nanoswarm\", \"scan-local-images\""),
+        world
+            .panel
+            .contains("Quickshell.env(\"HOME\") + \"/.local/bin/nanoswarm\""),
+        "QML does not invoke the installed NanoSwarm executable"
+    );
+    assert!(
+        world
+            .panel
+            .contains("root.nanoswarmCommand([\"scan-local-images\""),
         "QML does not invoke the installed scan-local-images CLI"
     );
     let commands = world
         .panel
-        .split("command: [")
+        .split("command: root.nanoswarmCommand(")
         .skip(1)
         .map(|entry| entry.split(']').next().unwrap_or_default())
         .collect::<Vec<_>>()
@@ -64,8 +72,20 @@ fn runtime_uses_installed_cli(world: &mut RuntimeBoundaryWorld) {
         "QML runtime action invokes Dagger"
     );
     assert!(
-        world.panel.contains("\"nanoswarm\", \"agent-prompt\""),
-        "QML agent action does not invoke the installed NanoSwarm CLI"
+        world
+            .panel
+            .contains("root.nanoswarmCommand([\"agent-prompt\""),
+        "QML agent prompt does not invoke the installed NanoSwarm CLI"
+    );
+    assert!(
+        world
+            .panel
+            .contains("root.nanoswarmCommand([\"agent-finding\""),
+        "QML finding action does not invoke the installed NanoSwarm CLI"
+    );
+    assert!(
+        !world.panel.contains("[\"nanoswarm\""),
+        "QML still contains a PATH-only NanoSwarm command"
     );
     assert!(
         !world.panel.contains("\"omarchy\", \"agent\", \"prompt\""),
@@ -143,7 +163,7 @@ fn read_pipeline(world: &mut RuntimeBoundaryWorld) {
     world.pipeline = read(&world.repo_root.join("rust/dagger-pipeline/src/main.rs"));
 }
 
-#[then("image and package scan stages are absent and the pipeline never invokes nanoswarm")]
+#[then("image and package scan stages are absent and only dashboard validation invokes the CLI")]
 fn dagger_is_validation_only(world: &mut RuntimeBoundaryWorld) {
     for stage in [
         "scan-image",
@@ -156,10 +176,15 @@ fn dagger_is_validation_only(world: &mut RuntimeBoundaryWorld) {
             "Dagger runtime stage remains: {stage}"
         );
     }
-    assert!(
-        !world.pipeline.contains("\"nanoswarm\".into()"),
-        "Dagger pipeline invokes the application"
+    assert_eq!(
+        world
+            .pipeline
+            .matches("Command::new(\"nanoswarm\")")
+            .count(),
+        1,
+        "Dagger pipeline should invoke only dashboard validation"
     );
+    assert!(world.pipeline.contains("verify_dashboard_cli"));
 }
 
 #[given("the agent behavior and README")]

@@ -108,7 +108,11 @@ fn direct_cli_boundary(world: &mut ScannerButtonsWorld) {
             "missing CLI command: {command}"
         );
     }
-    assert!(world.panel.contains("command: root.packageScanCommand()"));
+    assert!(
+        world
+            .panel
+            .contains("command: root.nanoswarmCommand(root.packageScanCommand())")
+    );
     assert!(!world.panel.contains("[\"make\""));
     assert!(!world.panel.contains("[\"dagger\""));
     assert!(!world.kernel.contains("Command::new"));
