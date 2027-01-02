@@ -796,14 +796,34 @@ fn classify_osv_response(record: &Value, package: &str, version: &str, source_ur
         });
     };
     let first = &vulns[0];
+    // Highest severity and first published fixed version across all
+    // advisories, not only the first record returned.
+    let severity_rank = |severity: &str| match severity {
+        "critical" => 4,
+        "high" => 3,
+        "medium" => 2,
+        "low" => 1,
+        _ => 0,
+    };
+    let severity = vulns
+        .iter()
+        .map(crate::advisories::osv_severity)
+        .max_by_key(|severity| severity_rank(severity))
+        .unwrap_or_else(|| "unknown".into());
+    let fixed_version = vulns
+        .iter()
+        .map(osv_fixed_version)
+        .find(|version| *version != "unknown")
+        .unwrap_or_else(|| "unknown".into());
     json!({
         "schema": "nanoswarm.lookup.v1",
         "package": package,
         "version": version,
         "status": "found",
         "id": first["id"].as_str().unwrap_or("unknown"),
-        "severity": crate::advisories::osv_severity(first),
-        "fixed_version": osv_fixed_version(first),
+        "severity": severity,
+        "fixed_version": fixed_version,
+        "advisory_count": vulns.len(),
         "source": source_url,
         "evidence": first["summary"].as_str().unwrap_or("unknown"),
         "advisories": vulns.iter().take(10).filter_map(|value| value["id"].as_str()).collect::<Vec<_>>(),
@@ -1192,6 +1212,50 @@ mod tests {
         assert_eq!(partial["status"], "found");
         assert_eq!(partial["severity"], "unknown");
         assert_eq!(partial["fixed_version"], "unknown");
+    }
+
+    /// Severity and fixed version aggregate across all advisories, not the first.
+    #[test]
+    fn lookup_aggregates_across_advisories() {
+        let record = json!({"vulns": [
+            {"id": "GHSA-1", "severity": [{"score": "4.0"}], "affected": []},
+            {"id": "GHSA-2", "severity": [{"score": "9.8"}], "affected": [{"ranges": [{"events": [{"fixed": "3.0.1"}]}]}]},
+            {"id": "GHSA-3", "severity": [{"score": "7.0"}], "affected": []}
+        ]});
+        let result =
+            classify_osv_response(&record, "openssl", "3.0.0", "https://api.osv.dev/v1/query");
+        assert_eq!(result["status"], "found");
+        assert_eq!(result["severity"], "critical");
+        assert_eq!(result["fixed_version"], "3.0.1");
+        assert_eq!(result["advisory_count"], 3);
+        assert_eq!(result["advisories"], json!(["GHSA-1", "GHSA-2", "GHSA-3"]));
+
+        // Order does not matter: highest severity wins from any position.
+        let reversed = json!({"vulns": [
+            {"id": "GHSA-2", "severity": [{"score": "9.8"}], "affected": []},
+            {"id": "GHSA-1", "severity": [{"score": "4.0"}], "affected": []}
+        ]});
+        assert_eq!(
+            classify_osv_response(
+                &reversed,
+                "openssl",
+                "3.0.0",
+                "https://api.osv.dev/v1/query"
+            )["severity"],
+            "critical"
+        );
+
+        // All unknown stays unknown.
+        let all_unknown = json!({"vulns": [{"id": "GHSA-1"}, {"id": "GHSA-2"}]});
+        let result = classify_osv_response(
+            &all_unknown,
+            "openssl",
+            "3.0.0",
+            "https://api.osv.dev/v1/query",
+        );
+        assert_eq!(result["severity"], "unknown");
+        assert_eq!(result["fixed_version"], "unknown");
+        assert_eq!(result["advisory_count"], 2);
     }
 
     /// Lookup input validation permutation rejects unsafe input before network.
