@@ -16,7 +16,7 @@ BarWidget {
   function guardGlyph(status) {
     if (status === "critical") return "\u{F0ECC}" // md-shield_alert
     if (status === "high") return "\u{F0029}" // md-alert_octagon
-    if (status === "green") return "\u{F0565}" // md-shield_check
+    if (status === "green") return "\u{F113B}" // md-shield_star (Starfleet-style shield)
     return "\u{F02D7}" // md-help_circle
   }
 

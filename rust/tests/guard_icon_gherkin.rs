@@ -129,7 +129,7 @@ fn validation_coverage(world: &mut GuardIconWorld) {
     assert!(world.dagger.contains("guard_icon_gherkin"));
     assert!(world.bar.contains("guardGlyph"));
     assert!(world.bar.contains("Text.PlainText"));
-    for glyph in ["\\u{F0ECC}", "\\u{F0029}", "\\u{F0565}", "\\u{F02D7}"] {
+    for glyph in ["\\u{F0ECC}", "\\u{F0029}", "\\u{F113B}", "\\u{F02D7}"] {
         assert!(
             world.bar.contains(glyph),
             "missing per-state glyph: {glyph}"
