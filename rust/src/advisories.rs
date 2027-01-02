@@ -73,6 +73,80 @@ fn cvss_score(text: &str) -> Option<f64> {
     text.rsplit('/').next()?.parse().ok()
 }
 
+/// Computes the CVSS 3.1 base score from a vector string, or `None` if incomplete.
+fn cvss_base_score(vector: &str) -> Option<f64> {
+    let mut metrics = std::collections::HashMap::new();
+    for part in vector.split('/') {
+        if let Some((key, value)) = part.split_once(':') {
+            metrics.insert(key, value);
+        }
+    }
+    let get = |key: &str| metrics.get(key).copied();
+    let av: f64 = match get("AV")? {
+        "N" => 0.85,
+        "A" => 0.62,
+        "L" => 0.55,
+        "P" => 0.2,
+        _ => return None,
+    };
+    let ac: f64 = match get("AC")? {
+        "L" => 0.77,
+        "H" => 0.44,
+        _ => return None,
+    };
+    let scope_changed = match get("S")? {
+        "U" => false,
+        "C" => true,
+        _ => return None,
+    };
+    let pr: f64 = match (scope_changed, get("PR")?) {
+        (false, "N") => 0.85,
+        (false, "L") => 0.62,
+        (false, "H") => 0.27,
+        (true, "N") => 0.85,
+        (true, "L") => 0.68,
+        (true, "H") => 0.5,
+        _ => return None,
+    };
+    let ui: f64 = match get("UI")? {
+        "N" => 0.85,
+        "R" => 0.62,
+        _ => return None,
+    };
+    let confidentiality: f64 = match get("C")? {
+        "N" => 0.0,
+        "L" => 0.22,
+        "H" => 0.56,
+        _ => return None,
+    };
+    let integrity: f64 = match get("I")? {
+        "N" => 0.0,
+        "L" => 0.22,
+        "H" => 0.56,
+        _ => return None,
+    };
+    let availability: f64 = match get("A")? {
+        "N" => 0.0,
+        "L" => 0.22,
+        "H" => 0.56,
+        _ => return None,
+    };
+    let iss = 1.0 - (1.0 - confidentiality) * (1.0 - integrity) * (1.0 - availability);
+    let impact: f64 = if scope_changed {
+        let raw = 7.52 * (iss - 0.029) - 3.25 * (iss - 0.02).powi(15);
+        if raw < 0.0 { 0.0 } else { raw }
+    } else {
+        6.42 * iss
+    };
+    if impact <= 0.0 {
+        return Some(0.0);
+    }
+    let exploitability: f64 = 8.22 * av * ac * pr * ui;
+    let raw_score: f64 = impact + exploitability;
+    let score: f64 = if raw_score > 10.0 { 10.0 } else { raw_score };
+    Some((score * 10.0).ceil() / 10.0)
+}
+
 /// Extracts OSV severity from database metadata or CVSS vectors.
 pub(crate) fn osv_severity(record: &Value) -> String {
     if let Some(severity) = record["database_specific"]["severity"].as_str() {
@@ -83,7 +157,10 @@ pub(crate) fn osv_severity(record: &Value) -> String {
     }
     if let Some(values) = record["severity"].as_array() {
         for value in values {
-            if let Some(score) = value["score"].as_str().and_then(cvss_score) {
+            let Some(text) = value["score"].as_str() else {
+                continue;
+            };
+            if let Some(score) = cvss_score(text).or_else(|| cvss_base_score(text)) {
                 return severity_from_score(score);
             }
         }
@@ -638,5 +715,50 @@ mod tests {
                     && source["status"] == "unavailable")
         );
         assert_eq!(report["uncovered"].as_array().unwrap().len(), 1);
+    }
+
+    /// Canonical CVSS 3.1 vectors compute the published base scores.
+    #[test]
+    fn cvss_vector_base_scores_match_first_examples() {
+        assert_eq!(
+            cvss_base_score("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"),
+            Some(9.8)
+        );
+        assert_eq!(
+            cvss_base_score("CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H"),
+            Some(8.1)
+        );
+        assert_eq!(
+            cvss_base_score("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N"),
+            Some(0.0)
+        );
+        // Scope-changed PR values differ from scope-unchanged.
+        assert_eq!(
+            cvss_base_score("CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H"),
+            Some(9.2)
+        );
+    }
+
+    /// Incomplete or malformed vectors never invent a severity.
+    #[test]
+    fn malformed_vectors_stay_unknown() {
+        assert_eq!(cvss_base_score("CVSS:3.1/AV:N"), None);
+        assert_eq!(
+            cvss_base_score("CVSS:3.1/AV:X/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"),
+            None
+        );
+        assert_eq!(cvss_base_score("not a vector"), None);
+        let record = json!({"severity": [{"score": "CVSS:3.1/AV:N"}]});
+        assert_eq!(osv_severity(&record), "unknown");
+    }
+
+    /// Vector severity is used when no numeric score or database severity exists.
+    #[test]
+    fn osv_severity_uses_vector_when_present() {
+        let record =
+            json!({"severity": [{"score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}]});
+        assert_eq!(osv_severity(&record), "critical");
+        let numeric = json!({"severity": [{"score": "7.5"}]});
+        assert_eq!(osv_severity(&numeric), "high");
     }
 }
