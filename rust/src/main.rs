@@ -481,6 +481,19 @@ async fn main() -> ExitCode {
         }
     }
 
+    if args.len() == 3 && args[0] == "agent-pentest-report" {
+        match agent::run_pentest_report(Path::new(&args[1]), &args[2]) {
+            Ok(report) => {
+                println!("{report}");
+                return ExitCode::SUCCESS;
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
     if args.len() == 3 && args[0] == "agent-pentest" {
         match agent::run_pentest(Path::new(&args[1]), &args[2]) {
             Ok(()) => return ExitCode::SUCCESS,
@@ -549,7 +562,7 @@ nanoswarm scan-hardening OUTPUT_JSON | \
 nanoswarm match-package-advisories SECTION TRACKER_JSON OSV_JSON NVD_JSON OUTPUT_JSON | \
 nanoswarm scan-arch-packages TRACKER_JSON OUTPUT_JSON | nanoswarm scan-omarchy-packages TRACKER_JSON OUTPUT_JSON | \
 nanoswarm kernel-view-scan REPORT_DIR | nanoswarm package-status REPORT_JSON | nanoswarm dashboard-status REPORT_DIR | \
-nanoswarm write-actionable-report INPUT_REPORT... OUTPUT_JSON | nanoswarm inventory | nanoswarm agent-pentest-prompt REPORT_JSON SECTION | nanoswarm agent-pentest REPORT_JSON SECTION | nanoswarm agent-finding-prompt REPORT_JSON SECTION INDEX | nanoswarm agent-finding REPORT_JSON SECTION INDEX | nanoswarm agent-prompt PROMPT | nanoswarm open-browser HTTPS_URL"
+nanoswarm write-actionable-report INPUT_REPORT... OUTPUT_JSON | nanoswarm inventory | nanoswarm agent-pentest-prompt REPORT_JSON SECTION | nanoswarm agent-pentest REPORT_JSON SECTION | nanoswarm agent-pentest-report REPORT_JSON SECTION | nanoswarm agent-finding-prompt REPORT_JSON SECTION INDEX | nanoswarm agent-finding REPORT_JSON SECTION INDEX | nanoswarm agent-prompt PROMPT | nanoswarm open-browser HTTPS_URL"
         );
         return ExitCode::from(2);
     }

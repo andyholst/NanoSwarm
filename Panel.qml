@@ -277,7 +277,7 @@ Panel {
     root.imageReportError = ""
     root.detailStatus = "loading"
     root.detailOutput = ""
-    pentestProcess.command = root.nanoswarmCommand(["agent-pentest", entry.report_path, entry.section])
+    pentestProcess.command = root.nanoswarmCommand(["agent-pentest-report", entry.report_path, entry.section])
     pentestProcess.running = false
     pentestProcess.running = true
   }
@@ -1156,7 +1156,7 @@ Panel {
     }
     onExited: function(exitCode) {
       root.detailStatus = exitCode === 0 ? "output" : "failed"
-      root.detailOutput = root.pentestOutput || root.selectedImageReportLine
+      root.detailOutput = root.pentestOutput || "Pentest analysis returned no report."
       if (exitCode !== 0)
         root.imageReportError = root.pentestError || "Pentest analysis failed."
     }

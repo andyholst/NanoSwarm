@@ -10,10 +10,12 @@ use crate::{
 };
 use eyre::{Result, eyre};
 use serde_json::Value;
-use std::path::Path;
+use std::{path::Path, process::Command};
 
 const MAX_PROMPT_CHARS: usize = 4096;
 const MAX_PENTEST_ENTRIES: usize = 8;
+const MAX_AGENT_REPORT_BYTES: usize = 64 * 1024;
+const MAX_AGENT_ERROR_CHARS: usize = 4096;
 
 /// Returns bounded single-line text without inventing missing metadata.
 fn clean_text(text: &str) -> String {
@@ -209,7 +211,7 @@ pub fn pentest_prompt(report_path: &Path, section: &str) -> Result<String> {
         }
     }
     let prompt = format!(
-        "Read-only pentest-style agent request for {} report: report path={}; affected findings={}; uncovered packages={}; informational inventory={}. Inspect the full report and analyze every affected finding and uncovered package. Perform package/advisory lookup when available, assess possible attack vectors and configuration exposure, and produce a complete per-CVE/per-vulnerability report with artifact, version, severity, evidence, source, possible attack vector, remediation, and unknown fields. Distinguish confirmed evidence from hypotheses; never infer safety from missing data. Do not modify files or configurations, perform network probing or exploitation, or submit externally without explicit per-report user confirmation. Entries (additional entries remain in the full report): {}",
+        "Read-only pentest-style agent request for {} report: report path={}; affected findings={}; uncovered packages={}; informational inventory={}. Inspect the full report file before analyzing; embedded entries are only a sample. Analyze every affected finding and uncovered package. Perform package/advisory lookup when available, assess possible attack vectors and configuration exposure, and produce a complete per-CVE/per-vulnerability report with artifact, version, severity, evidence, source, possible attack vector, remediation, and unknown fields. Distinguish confirmed evidence from hypotheses; never infer safety from missing data. Do not modify files or configurations, perform network probing or exploitation, or submit externally without explicit per-report user confirmation. Entries (additional entries remain in the full report): {}",
         section,
         clean_text(&path),
         affected.len(),
@@ -227,6 +229,54 @@ pub fn pentest_prompt(report_path: &Path, section: &str) -> Result<String> {
 pub fn run_pentest(report_path: &Path, section: &str) -> Result<()> {
     let prompt = pentest_prompt(report_path, section)?;
     agent_prompt(&prompt)
+}
+
+/// Runs an explicit Hermes one-shot pentest request and returns its report.
+///
+/// This path is used by the dashboard because Omarchy's interactive agent launcher
+/// does not return a report through NanoSwarm stdout. It is read-only, bounded,
+/// and never bypasses command-approval prompts with `--yolo`.
+pub fn run_pentest_report(report_path: &Path, section: &str) -> Result<String> {
+    let prompt = pentest_prompt(report_path, section)?;
+    let working_dir = report_path
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let output = Command::new("hermes")
+        .args([
+            "chat",
+            "--oneshot",
+            "--quiet",
+            "--ignore-rules",
+            "--max-turns",
+            "8",
+            "--run-budget",
+            "180",
+            "--query",
+        ])
+        .arg(prompt)
+        .current_dir(working_dir)
+        .output()
+        .map_err(|error| eyre!("could not run Hermes one-shot report: {error}"))?;
+    if !output.status.success() {
+        let diagnostic: String = String::from_utf8_lossy(&output.stderr)
+            .chars()
+            .take(MAX_AGENT_ERROR_CHARS)
+            .collect();
+        return Err(eyre!(
+            "Hermes one-shot report failed with status {}: {}",
+            output.status,
+            diagnostic.trim()
+        ));
+    }
+    if output.stdout.len() > MAX_AGENT_REPORT_BYTES {
+        return Err(eyre!("Hermes report exceeds 65536 bytes"));
+    }
+    let report = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if report.is_empty() {
+        return Err(eyre!("Hermes one-shot report returned empty stdout"));
+    }
+    Ok(report)
 }
 
 #[cfg(test)]
