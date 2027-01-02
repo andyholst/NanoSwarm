@@ -604,7 +604,10 @@ fn fetch_json(url: &str) -> Result<Value> {
     let mut http_response = agent
         .get(url)
         .header("Accept", "application/json")
-        .header("User-Agent", "NanoSwarm/0.0.2")
+        .header(
+            "User-Agent",
+            &format!("NanoSwarm/{}", env!("CARGO_PKG_VERSION")),
+        )
         .call()
         .map_err(|error| eyre!("HTTPS request failed: {error}"))?;
     let bytes = http_response
