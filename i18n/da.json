@@ -35,6 +35,7 @@
   "scan.ports": "Skann åbne porte",
   "scan.all": "Skann alle visninger",
   "action.agent": "Agent",
+  "action.pentest": "Pentest-analyse",
   "action.cve": "CVE %1",
   "action.advisory": "Advisory %1",
   "action.maintainer": "Vedligeholder / upstream %1",

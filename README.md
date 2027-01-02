@@ -23,6 +23,7 @@ The vision is readable installed-artifact triage, explicit provenance and remedi
 - Aggregated guard: `rust/src/guard.rs`, `guard-status`, and `guard_icon_gherkin`; issue #39.
 - Unified triage dashboard: `Panel.qml`, `rust/src/dashboard.rs`, `nanoswarm dashboard-status`, and `triage_dashboard_gherkin`; issue #21.
 - Agent-assisted finding explanation: `rust/src/agent.rs`, `nanoswarm agent-finding-prompt`, `nanoswarm agent-finding`, and `agent_assistance_gherkin`; issue #22.
+- Explicit pentest-style analysis for uncovered packages and affected configurations: `agent-pentest-prompt`, `agent-pentest`, and `agent_pentest_gherkin`; issue #56.
 - Provenance and validated links: `rust/src/provenance.rs` and `provenance_links_gherkin`; issue #23.
 - Validation workflow: `hooks/pr-preflight.sh`, `rust/dagger-pipeline/src/main.rs`, and the Make targets below; issue #5.
 
@@ -184,10 +185,11 @@ Run `make hook-check` to validate the hook script and `make hook-install` to ins
 
 ```sh
 omarchy hook nanoswarm-agent <package-or-config-path>
+omarchy hook nanoswarm-agent <report-json> <section>
 omarchy hook nanoswarm-agent <report-json> <section> <index>
 ```
 
-The one-argument mode invokes the installed `nanoswarm agent-prompt` CLI directly. The finding mode invokes `nanoswarm agent-finding`, which builds an exact read-only prompt from the selected report row for issue #22. `nanoswarm agent-finding-prompt REPORT_JSON SECTION INDEX` prints that prompt without invoking the agent. Neither mode invokes Make or Dagger or files maintainer issues automatically. External submissions require explicit per-report approval under #9, and hotfix closure requires before/after rescan evidence under #14.
+The one-argument mode invokes the installed `nanoswarm agent-prompt` CLI directly. The two-argument mode invokes `nanoswarm agent-pentest REPORT_JSON SECTION`; it covers every uncovered package and affected configuration finding in the report, including possible attack vectors, unknown metadata, and per-CVE/per-vulnerability remediation. `nanoswarm agent-pentest-prompt REPORT_JSON SECTION` prints the bounded prompt without invoking the agent; large reports are read from their original path. The QML **Pentest analysis** action invokes `~/.local/bin/nanoswarm agent-pentest` directly and captures stdout, stderr, and exit status; it does not use the Omarchy hook dispatcher or modify Omarchy. The finding mode invokes `nanoswarm agent-finding`, which builds an exact read-only prompt from the selected report row for issue #22. `nanoswarm agent-finding-prompt REPORT_JSON SECTION INDEX` prints that prompt without invoking the agent. No mode invokes Make or Dagger, starts an agent automatically, modifies configuration, performs exploitation, or files maintainer issues automatically. External submissions require explicit per-report approval under #9, and hotfix closure requires before/after rescan evidence under #14.
 
 ## Dependencies
 

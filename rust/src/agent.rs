@@ -1,7 +1,8 @@
-//! Explicit, read-only agent prompts for one selected normalized finding.
+//! Explicit, read-only agent prompts for findings, uncovered packages, and configuration review.
 //!
-//! The prompt is generated from the original report row so artifact identity,
-//! provenance, remediation, and unknown metadata are not inferred from display text.
+//! Prompts are generated from original report rows so artifact identity, provenance,
+//! remediation, and unknown metadata are not inferred from display text. Pentest-style
+//! analysis is authorized, read-only, and never starts an agent automatically.
 
 use crate::{
     packages::{MAX_STRING_CHARS, agent_prompt, valid_cve_identifier},
@@ -12,6 +13,7 @@ use serde_json::Value;
 use std::path::Path;
 
 const MAX_PROMPT_CHARS: usize = 4096;
+const MAX_PENTEST_ENTRIES: usize = 8;
 
 /// Returns bounded single-line text without inventing missing metadata.
 fn clean_text(text: &str) -> String {
@@ -36,6 +38,17 @@ fn clean_text(text: &str) -> String {
 /// Returns a bounded single-line JSON text field or an explicit unknown marker.
 fn field(value: &Value, key: &str) -> String {
     clean_text(value[key].as_str().unwrap_or("unknown"))
+}
+
+/// Returns a bounded string or numeric field without inventing missing metadata.
+fn scalar_field(value: &Value, key: &str) -> String {
+    if let Some(text) = value[key].as_str() {
+        clean_text(text)
+    } else if let Some(number) = value[key].as_u64() {
+        number.to_string()
+    } else {
+        "unknown".into()
+    }
 }
 
 /// Builds a safe prompt from a canonical finding and its source report path.
@@ -110,6 +123,109 @@ pub fn finding_prompt(report_path: &Path, section: &str, index: usize) -> Result
 /// Invokes the pinned Omarchy agent only for an explicit selected-finding request.
 pub fn run_finding(report_path: &Path, section: &str, index: usize) -> Result<()> {
     let prompt = finding_prompt(report_path, section, index)?;
+    agent_prompt(&prompt)
+}
+
+/// Formats one affected finding for a bounded pentest-style prompt.
+fn pentest_entry(finding: &Value, index: usize) -> String {
+    format!(
+        "finding={index}; cve={}; package={}; installed version={}; severity={}; status={}; source={}; path={}; host={}; port={}; protocol={}; classification={}; process={}; evidence={}; remediation={}",
+        scalar_field(finding, "cve"),
+        scalar_field(finding, "package"),
+        scalar_field(finding, "installed_version"),
+        scalar_field(finding, "severity"),
+        scalar_field(finding, "status"),
+        scalar_field(finding, "source"),
+        scalar_field(finding, "path"),
+        scalar_field(finding, "host"),
+        scalar_field(finding, "port"),
+        scalar_field(finding, "protocol"),
+        scalar_field(finding, "classification"),
+        scalar_field(finding, "process"),
+        scalar_field(finding, "evidence"),
+        scalar_field(finding, "remediation"),
+    )
+}
+
+/// Formats one uncovered package with explicit provenance and unknown fields.
+fn uncovered_entry(package: &Value, index: usize) -> String {
+    format!(
+        "uncovered={index}; package={}; installed version={}; status={}; source={}; reason={}; maintainer={}; upstream={}; repository={}; contribution channel={}; SBOM={}",
+        scalar_field(package, "package"),
+        scalar_field(package, "installed_version"),
+        scalar_field(package, "status"),
+        scalar_field(package, "source"),
+        scalar_field(package, "reason"),
+        scalar_field(package, "maintainer"),
+        scalar_field(package, "upstream_url"),
+        scalar_field(package, "repository_url"),
+        scalar_field(package, "contribution_channel"),
+        scalar_field(package, "sbom_provenance"),
+    )
+}
+
+/// Builds an explicit, bounded pentest-style prompt for a complete report.
+pub fn pentest_prompt(report_path: &Path, section: &str) -> Result<String> {
+    if !matches!(
+        section,
+        "docker" | "arch" | "omarchy" | "configuration" | "kernel"
+    ) {
+        return Err(eyre!("unsupported finding section"));
+    }
+    let path = report_path.to_string_lossy();
+    if path.contains(['\r', '\n']) || path.len() > MAX_STRING_CHARS {
+        return Err(eyre!("report path is not safe for an agent prompt"));
+    }
+    let report = read_normalized_report(report_path)?;
+    if report["section"].as_str() != Some(section) {
+        return Err(eyre!("report section does not match the selected layer"));
+    }
+    let findings = report["findings"]
+        .as_array()
+        .ok_or_else(|| eyre!("report has no findings array"))?;
+    let uncovered = report["uncovered"]
+        .as_array()
+        .ok_or_else(|| eyre!("report has no uncovered array"))?;
+    let affected: Vec<&Value> = findings
+        .iter()
+        .filter(|finding| finding["status"].as_str() == Some("affected"))
+        .collect();
+    let informational = findings
+        .iter()
+        .filter(|finding| finding["status"].as_str() == Some("informational"))
+        .count();
+    let mut entries = Vec::new();
+    for (index, package) in uncovered.iter().enumerate() {
+        if entries.len() < MAX_PENTEST_ENTRIES {
+            entries.push(uncovered_entry(package, index));
+        }
+    }
+    for (index, finding) in affected.iter().enumerate() {
+        if !valid_cve_identifier(finding["cve"].as_str().unwrap_or_default()) {
+            return Err(eyre!("finding contains an invalid CVE identifier"));
+        }
+        if entries.len() < MAX_PENTEST_ENTRIES {
+            entries.push(pentest_entry(finding, index));
+        }
+    }
+    let prompt = format!(
+        "Read-only pentest-style agent request for {} report: report path={}; affected findings={}; uncovered packages={}; informational inventory={}. Inspect the full report and analyze every affected finding and uncovered package. Perform package/advisory lookup when available, assess possible attack vectors and configuration exposure, and produce a complete per-CVE/per-vulnerability report with artifact, version, severity, evidence, source, possible attack vector, remediation, and unknown fields. Distinguish confirmed evidence from hypotheses; never infer safety from missing data. Do not modify files or configurations, perform network probing or exploitation, or submit externally without explicit per-report user confirmation. Entries (additional entries remain in the full report): {}",
+        section,
+        clean_text(&path),
+        affected.len(),
+        uncovered.len(),
+        informational,
+        entries.join(" "),
+    );
+    if prompt.len() > MAX_PROMPT_CHARS || prompt.starts_with('-') || prompt.contains(['\r', '\n']) {
+        return Err(eyre!("agent prompt exceeds safety bounds"));
+    }
+    Ok(prompt)
+}
+
+/// Invokes the pinned Omarchy agent only for an explicit pentest-style request.
+pub fn run_pentest(report_path: &Path, section: &str) -> Result<()> {
+    let prompt = pentest_prompt(report_path, section)?;
     agent_prompt(&prompt)
 }
 
@@ -216,6 +332,96 @@ mod tests {
         }
         assert!(finding_prompt(&path, "docker", 0).is_err());
         assert!(finding_prompt(&path, "arch", 1).is_err());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// Writes a made-up report for pentest-style prompt tests.
+    fn write_pentest_fixture(
+        root: &Path,
+        section: &str,
+        findings: Value,
+        uncovered: Value,
+    ) -> std::path::PathBuf {
+        let path = root.join("pentest-report.json");
+        fs::write(
+            &path,
+            serde_json::to_string(&json!({
+                "section": section,
+                "findings": findings,
+                "uncovered": uncovered
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        path
+    }
+
+    /// Uncovered packages retain exact metadata and explicit unknown provenance.
+    #[test]
+    fn pentest_prompt_covers_uncovered_packages() {
+        let root =
+            std::env::temp_dir().join(format!("nanoswarm-pentest-packages-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let path = write_pentest_fixture(
+            &root,
+            "arch",
+            json!([]),
+            json!([
+                {"package":"openssl","installed_version":"3.0.0","status":"uncovered","source":"Arch Security Tracker","reason":"no matching advisory"},
+                {"package":"zlib","installed_version":"unknown","status":"uncovered","source":"OSV","reason":"no matching advisory"}
+            ]),
+        );
+        let prompt = pentest_prompt(&path, "arch").unwrap();
+        for needle in [
+            "Read-only pentest-style",
+            "uncovered packages=2",
+            "uncovered=0",
+            "package=openssl",
+            "installed version=3.0.0",
+            "uncovered=1",
+            "package=zlib",
+            "maintainer=unknown",
+            "contribution channel=unknown",
+            "full report",
+        ] {
+            assert!(prompt.contains(needle), "missing pentest field: {needle}");
+        }
+        assert!(!prompt.contains('\n') && !prompt.contains('\r'));
+        assert!(pentest_prompt(&path, "configuration").is_err());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// Configuration prompts include actionable sockets but not informational inventory rows.
+    #[test]
+    fn pentest_prompt_covers_actionable_configuration_findings() {
+        let root =
+            std::env::temp_dir().join(format!("nanoswarm-pentest-config-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let path = write_pentest_fixture(
+            &root,
+            "configuration",
+            json!([
+                {"cve":"HARDENING-listening-port","package":"listening-port","configuration":"listening-port","installed_version":"unknown","severity":"high","status":"affected","source":"configuration","path":"/proc/net/tcp","host":"0.0.0.0","port":8080,"protocol":"tcp","classification":"wildcard","process":"unknown","evidence":"00000000:1F90 state 0A","remediation":"restrict exposure"},
+                {"cve":"HARDENING-listening-port","package":"listening-port","configuration":"listening-port","installed_version":"unknown","severity":"info","status":"informational","source":"configuration","path":"/proc/net/tcp","host":"127.0.0.1","port":9999,"protocol":"tcp","classification":"loopback","process":"unknown","evidence":"0100007F:270E state 0A","remediation":"local inventory"}
+            ]),
+            json!([]),
+        );
+        let prompt = pentest_prompt(&path, "configuration").unwrap();
+        for needle in [
+            "affected findings=1",
+            "informational inventory=1",
+            "HARDENING-listening-port",
+            "host=0.0.0.0",
+            "port=8080",
+            "classification=wildcard",
+            "possible attack vector",
+        ] {
+            assert!(
+                prompt.contains(needle),
+                "missing configuration field: {needle}"
+            );
+        }
+        assert!(!prompt.contains("127.0.0.1"));
         let _ = fs::remove_dir_all(root);
     }
 }
