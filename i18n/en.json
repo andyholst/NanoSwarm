@@ -45,5 +45,5 @@
   "guard.green": "No critical or high findings; scan coverage complete",
   "guard.unavailable": "Scan status unavailable or incomplete",
   "action.close": "Close",
-  "guard.stale": "Scan reports are stale; rescan before trusting this status"
+  "guard.stale": "Scan reports are stale (oldest report %1 seconds old); rescan before trusting this status"
 }

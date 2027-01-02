@@ -47,7 +47,8 @@ Panel {
     return "#8ec9ff"
   }
   property bool guardStale: false
-  readonly property string guardTooltip: guardStale ? strings.t("guard.stale") : strings.t("guard." + guardStatus)
+  property int guardAgeSeconds: -1
+  readonly property string guardTooltip: guardStale && guardAgeSeconds >= 0 ? strings.t("guard.stale").arg(Commons.I18n.formatNumber(guardAgeSeconds)) : (guardStale ? strings.t("guard.stale") : strings.t("guard." + guardStatus))
   property string packageReportStatus: "unavailable"
   property string packageReportError: ""
   property bool packageScanRunning: false
@@ -1399,6 +1400,7 @@ Panel {
           var value = JSON.parse(text)
           var status = String(value.status)
           root.guardStale = value.stale === true
+          root.guardAgeSeconds = typeof value.age_seconds === "number" ? value.age_seconds : -1
           if (status === "critical" || status === "high" || status === "green" || status === "unavailable") {
             root.guardStatus = status
           } else {
