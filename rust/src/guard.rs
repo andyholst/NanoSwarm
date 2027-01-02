@@ -18,6 +18,8 @@ const REPORT_FILES: [&str; 5] = [
     "kernel-cve.json",
 ];
 const MAX_ERROR_CHARS: usize = 512;
+/// Reports older than this are stale and must not render green.
+const STALE_SECONDS: u64 = 24 * 60 * 60;
 const CRITICAL_COLOR: &str = "#ff4d4d";
 const HIGH_COLOR: &str = "#ff9f43";
 const GREEN_COLOR: &str = "#8ef0c0";
@@ -86,6 +88,7 @@ fn summarize_report(file: &str, report: &Value, counts: &mut Counts) -> Value {
 pub fn guard_status(report_dir: &Path) -> Value {
     let mut counts = Counts::default();
     let mut reports = Vec::new();
+    let mut oldest_age_seconds: Option<u64> = None;
     for file in REPORT_FILES {
         let path = report_dir.join(file);
         if !path.is_file() {
@@ -94,23 +97,37 @@ pub fn guard_status(report_dir: &Path) -> Value {
                 .push(json!({"file": file, "status": "unavailable", "reason": "report missing"}));
             continue;
         }
+        let age_seconds = std::fs::metadata(&path)
+            .and_then(|metadata| metadata.modified())
+            .ok()
+            .and_then(|modified| std::time::SystemTime::now().duration_since(modified).ok())
+            .map(|duration| duration.as_secs());
+        if let Some(age) = age_seconds {
+            oldest_age_seconds = Some(oldest_age_seconds.map_or(age, |oldest| oldest.max(age)));
+        }
         match read_normalized_report(&path) {
-            Ok(report) => reports.push(summarize_report(file, &report, &mut counts)),
+            Ok(report) => {
+                let mut entry = summarize_report(file, &report, &mut counts);
+                entry["age_seconds"] = json!(age_seconds);
+                reports.push(entry);
+            }
             Err(error) => {
                 counts.unavailable += 1;
                 reports.push(json!({
                     "file": file,
                     "status": "unavailable",
                     "reason": bounded_error(&error),
+                    "age_seconds": age_seconds,
                 }));
             }
         }
     }
+    let stale = oldest_age_seconds.is_some_and(|age| age > STALE_SECONDS);
     let (status, color) = if counts.critical > 0 {
         ("critical", CRITICAL_COLOR)
     } else if counts.high > 0 {
         ("high", HIGH_COLOR)
-    } else if counts.uncovered > 0 || counts.unavailable > 0 {
+    } else if counts.uncovered > 0 || counts.unavailable > 0 || stale {
         ("unavailable", UNKNOWN_COLOR)
     } else {
         ("green", GREEN_COLOR)
@@ -123,7 +140,10 @@ pub fn guard_status(report_dir: &Path) -> Value {
         "high": counts.high,
         "uncovered": counts.uncovered,
         "unavailable": counts.unavailable,
-        "complete": counts.uncovered == 0 && counts.unavailable == 0,
+        "stale": stale,
+        "age_seconds": oldest_age_seconds,
+        "reason": if stale && status == "unavailable" { "stale" } else { "" },
+        "complete": counts.uncovered == 0 && counts.unavailable == 0 && !stale,
         "reports": reports,
     })
 }
@@ -212,6 +232,37 @@ mod tests {
         assert_eq!(summary["status"], "unavailable");
         assert_eq!(summary["color"], UNKNOWN_COLOR);
         assert_eq!(summary["complete"], false);
+    }
+
+    /// Clean reports older than the staleness threshold are not green.
+    #[test]
+    fn stale_clean_reports_are_unavailable() {
+        let root = fixture_root("stale");
+        write_clean_reports(&root);
+        let stale_time = std::time::SystemTime::now()
+            .checked_sub(std::time::Duration::from_secs(STALE_SECONDS + 3600))
+            .unwrap();
+        let file = fs::File::open(root.join("arch-cve-report.json")).unwrap();
+        file.set_modified(stale_time).unwrap();
+        let summary = guard_status(&root);
+        assert_eq!(summary["status"], "unavailable");
+        assert_eq!(summary["stale"], true);
+        assert_eq!(summary["reason"], "stale");
+        assert_eq!(summary["complete"], false);
+        assert!(summary["age_seconds"].as_u64().unwrap() > STALE_SECONDS);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// Fresh clean reports remain green and are not stale.
+    #[test]
+    fn fresh_clean_reports_are_green_and_not_stale() {
+        let root = fixture_root("fresh");
+        write_clean_reports(&root);
+        let summary = guard_status(&root);
+        assert_eq!(summary["status"], "green");
+        assert_eq!(summary["stale"], false);
+        assert_eq!(summary["complete"], true);
+        let _ = fs::remove_dir_all(root);
     }
 
     /// Uncovered entries and resolved findings are handled explicitly.

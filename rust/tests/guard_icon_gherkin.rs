@@ -96,14 +96,24 @@ fn color_states(world: &mut GuardIconWorld) {
 
 #[then("Unavailable, uncovered, and stale states are explicit and never treated as safe.")]
 fn unavailable_states(world: &mut GuardIconWorld) {
-    for text in ["unavailable", "uncovered", "report missing", "complete"] {
+    for text in [
+        "unavailable",
+        "uncovered",
+        "report missing",
+        "complete",
+        "STALE_SECONDS",
+        "stale_clean_reports_are_unavailable",
+        "fresh_clean_reports_are_green_and_not_stale",
+    ] {
         assert!(
             world.guard.contains(text),
             "missing conservative state: {text}"
         );
     }
     assert!(world.panel.contains("guardStatus = \"unavailable\""));
+    assert!(world.panel.contains("guardStale"));
     assert!(world.i18n.contains("guard.unavailable"));
+    assert!(world.i18n.contains("guard.stale"));
 }
 
 #[then("The icon does not modify packages, configurations, repositories, or external targets.")]
