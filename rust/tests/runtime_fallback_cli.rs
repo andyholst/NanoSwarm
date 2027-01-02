@@ -40,6 +40,9 @@ impl Severity {
 }
 
 #[allow(dead_code)]
+#[path = "../src/advisories.rs"]
+mod advisories;
+#[allow(dead_code)]
 #[path = "../src/local_scan.rs"]
 mod local_scan;
 #[allow(dead_code)]

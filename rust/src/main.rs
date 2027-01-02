@@ -541,6 +541,38 @@ async fn main() -> ExitCode {
         }
     }
 
+    if args.len() == 3 && args[0] == "lookup" {
+        match packages::lookup(&args[1], &args[2], None) {
+            Ok(value) => {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&value).unwrap_or_default()
+                );
+                return ExitCode::SUCCESS;
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
+    if args.len() == 4 && args[0] == "lookup" {
+        match packages::lookup(&args[1], &args[2], Some(&args[3])) {
+            Ok(value) => {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&value).unwrap_or_default()
+                );
+                return ExitCode::SUCCESS;
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
     if args.len() == 2 && args[0] == "agent-prompt" {
         match packages::agent_prompt(&args[1]) {
             Ok(()) => return ExitCode::SUCCESS,
@@ -562,7 +594,7 @@ nanoswarm scan-hardening OUTPUT_JSON | \
 nanoswarm match-package-advisories SECTION TRACKER_JSON OSV_JSON NVD_JSON OUTPUT_JSON | \
 nanoswarm scan-arch-packages TRACKER_JSON OUTPUT_JSON | nanoswarm scan-omarchy-packages TRACKER_JSON OUTPUT_JSON | \
 nanoswarm kernel-view-scan REPORT_DIR | nanoswarm package-status REPORT_JSON | nanoswarm dashboard-status REPORT_DIR | \
-nanoswarm write-actionable-report INPUT_REPORT... OUTPUT_JSON | nanoswarm inventory | nanoswarm agent-pentest-prompt REPORT_JSON SECTION | nanoswarm agent-pentest REPORT_JSON SECTION | nanoswarm agent-pentest-report REPORT_JSON SECTION | nanoswarm agent-finding-prompt REPORT_JSON SECTION INDEX | nanoswarm agent-finding REPORT_JSON SECTION INDEX | nanoswarm agent-prompt PROMPT | nanoswarm open-browser HTTPS_URL"
+nanoswarm write-actionable-report INPUT_REPORT... OUTPUT_JSON | nanoswarm lookup PACKAGE VERSION [CVE] | nanoswarm inventory | nanoswarm agent-pentest-prompt REPORT_JSON SECTION | nanoswarm agent-pentest REPORT_JSON SECTION | nanoswarm agent-pentest-report REPORT_JSON SECTION | nanoswarm agent-finding-prompt REPORT_JSON SECTION INDEX | nanoswarm agent-finding REPORT_JSON SECTION INDEX | nanoswarm agent-prompt PROMPT | nanoswarm open-browser HTTPS_URL"
         );
         return ExitCode::from(2);
     }

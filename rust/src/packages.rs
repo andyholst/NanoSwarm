@@ -753,6 +753,191 @@ pub fn cve_live_detail(cve: &str) -> Result<String> {
     Ok(format_osv_record(cve, &record, &url))
 }
 
+/// Maximum length of a package or version supplied to advisory lookup.
+const MAX_LOOKUP_INPUT_CHARS: usize = 128;
+
+/// Returns whether a package or version is safe to send to an advisory source.
+fn valid_lookup_input(value: &str) -> bool {
+    !value.is_empty()
+        && value.chars().count() <= MAX_LOOKUP_INPUT_CHARS
+        && value.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '+' | '-' | '/')
+        })
+}
+
+/// Extracts the first published fixed version from an OSV record, if any.
+fn osv_fixed_version(record: &Value) -> String {
+    record["affected"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|affected| affected["ranges"].as_array().into_iter().flatten())
+        .flat_map(|range| range["events"].as_array().into_iter().flatten())
+        .filter_map(|event| event["fixed"].as_str())
+        .find(|version| !version.is_empty())
+        .map(|version| version.chars().take(MAX_STRING_CHARS).collect())
+        .unwrap_or_else(|| "unknown".into())
+}
+
+/// Classifies an OSV response for one package/version without inferring safety.
+fn classify_osv_response(record: &Value, package: &str, version: &str, source_url: &str) -> Value {
+    let vulns = record["vulns"].as_array();
+    let Some(vulns) = vulns.filter(|values| !values.is_empty()) else {
+        return json!({
+            "schema": "nanoswarm.lookup.v1",
+            "package": package,
+            "version": version,
+            "status": "no-match",
+            "severity": "unknown",
+            "fixed_version": "unknown",
+            "source": source_url,
+            "evidence": "no advisory matched this package and version",
+            "advisories": [],
+        });
+    };
+    let first = &vulns[0];
+    json!({
+        "schema": "nanoswarm.lookup.v1",
+        "package": package,
+        "version": version,
+        "status": "found",
+        "id": first["id"].as_str().unwrap_or("unknown"),
+        "severity": crate::advisories::osv_severity(first),
+        "fixed_version": osv_fixed_version(first),
+        "source": source_url,
+        "evidence": first["summary"].as_str().unwrap_or("unknown"),
+        "advisories": vulns.iter().take(10).filter_map(|value| value["id"].as_str()).collect::<Vec<_>>(),
+    })
+}
+
+/// Builds an explicit unavailable lookup result without fabricating findings.
+fn unavailable_lookup(package: &str, version: &str, source_url: &str, error: &str) -> Value {
+    json!({
+        "schema": "nanoswarm.lookup.v1",
+        "package": package,
+        "version": version,
+        "status": "unavailable",
+        "severity": "unknown",
+        "fixed_version": "unknown",
+        "source": source_url,
+        "evidence": error.chars().take(MAX_STRING_CHARS).collect::<String>(),
+        "advisories": [],
+    })
+}
+
+/// Looks up known advisories for one package/version, read-only and bounded.
+///
+/// Invalid input fails before any network access. Fetch failures return a
+/// JSON result with `status: "unavailable"`; an empty match returns
+/// `status: "no-match"` with unknown severity and fixed version. Neither is
+/// treated as proof the package is safe.
+pub fn lookup(package: &str, version: &str, cve: Option<&str>) -> Result<Value> {
+    if !valid_lookup_input(package) || !valid_lookup_input(version) {
+        return Err(eyre!("invalid package or version for advisory lookup"));
+    }
+    if let Some(cve) = cve {
+        if !valid_cve_identifier(cve) {
+            return Err(eyre!("invalid CVE identifier"));
+        }
+        let url = format!("https://api.osv.dev/v1/vulns/{cve}");
+        return match fetch_json(&url) {
+            Ok(record) => Ok(classify_osv_response(
+                &json!({"vulns": [record]}),
+                package,
+                version,
+                &url,
+            )),
+            Err(error) => Ok(unavailable_lookup(
+                package,
+                version,
+                &url,
+                &error.to_string(),
+            )),
+        };
+    }
+    let url = "https://api.osv.dev/v1/query";
+    let config = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(30)))
+        .https_only(true)
+        .max_redirects(2)
+        .build();
+    let agent = ureq::Agent::new_with_config(config);
+    // Scope to the Debian ecosystem: an unscoped query returns every
+    // ecosystem's advisories and exceeds the 2 MiB response bound for
+    // common packages. Results are advisory discovery, not Arch
+    // applicability proof.
+    let body = serde_json::to_vec(&json!({
+        "package": {"name": package, "ecosystem": "Debian"},
+        "version": version
+    }))
+    .unwrap_or_default();
+    let response = agent
+        .post(url)
+        .header("Accept", "application/json")
+        .header("Content-Type", "application/json")
+        .header(
+            "User-Agent",
+            &format!("NanoSwarm/{}", env!("CARGO_PKG_VERSION")),
+        )
+        .send(body)
+        .map_err(|error| eyre!("OSV lookup failed: {error}"));
+    let mut http_response = match response {
+        Ok(response) => response,
+        Err(error) => {
+            return Ok(unavailable_lookup(
+                package,
+                version,
+                url,
+                &error.to_string(),
+            ));
+        }
+    };
+    let bytes = match http_response
+        .body_mut()
+        .with_config()
+        .limit(MAX_JSON_BYTES as u64 + 1)
+        .read_to_vec()
+    {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            return Ok(unavailable_lookup(
+                package,
+                version,
+                url,
+                "OSV response exceeds size limit",
+            ));
+        }
+    };
+    if bytes.len() > MAX_JSON_BYTES {
+        return Ok(unavailable_lookup(
+            package,
+            version,
+            url,
+            "JSON response exceeds size limit",
+        ));
+    }
+    let record: Value = match serde_json::from_slice(&bytes) {
+        Ok(record) => record,
+        Err(error) => {
+            return Ok(unavailable_lookup(
+                package,
+                version,
+                url,
+                &format!("parse JSON response: {error}"),
+            ));
+        }
+    };
+    if let Err(error) = validate_json_bounded(&record) {
+        return Ok(unavailable_lookup(
+            package,
+            version,
+            url,
+            &error.to_string(),
+        ));
+    }
+    Ok(classify_osv_response(&record, package, version, url))
+}
+
 /// Combines the selected local report finding with live NVD detail.
 pub fn cve_detail_live(report_path: &str, index: usize) -> Result<String> {
     let local_text = cve_detail(report_path, index)?;
@@ -963,5 +1148,80 @@ mod tests {
             report["uncovered"][0]["provenance"]["status"].as_str(),
             Some("partial")
         );
+    }
+
+    /// Lookup classification permutation: found, no-match, and missing keys.
+    #[test]
+    fn lookup_classification_permutations() {
+        let found = classify_osv_response(
+            &json!({"vulns": [{"id": "GHSA-1", "summary": "desc", "severity": [{"score": "9.8"}], "affected": [{"ranges": [{"events": [{"fixed": "3.0.1"}]}]}]}]}),
+            "openssl",
+            "3.0.0",
+            "https://api.osv.dev/v1/query",
+        );
+        assert_eq!(found["status"], "found");
+        assert_eq!(found["severity"], "critical");
+        assert_eq!(found["fixed_version"], "3.0.1");
+        assert_eq!(found["id"], "GHSA-1");
+
+        let empty = classify_osv_response(
+            &json!({"vulns": []}),
+            "openssl",
+            "3.0.0",
+            "https://api.osv.dev/v1/query",
+        );
+        assert_eq!(empty["status"], "no-match");
+        assert_eq!(empty["severity"], "unknown");
+        assert_eq!(empty["fixed_version"], "unknown");
+
+        let missing = classify_osv_response(
+            &json!({}),
+            "openssl",
+            "3.0.0",
+            "https://api.osv.dev/v1/query",
+        );
+        assert_eq!(missing["status"], "no-match");
+
+        // Found but unknown severity and fixed version stay explicit.
+        let partial = classify_osv_response(
+            &json!({"vulns": [{"id": "GHSA-2"}]}),
+            "openssl",
+            "3.0.0",
+            "https://api.osv.dev/v1/query",
+        );
+        assert_eq!(partial["status"], "found");
+        assert_eq!(partial["severity"], "unknown");
+        assert_eq!(partial["fixed_version"], "unknown");
+    }
+
+    /// Lookup input validation permutation rejects unsafe input before network.
+    #[test]
+    fn lookup_input_validation_permutations() {
+        for valid in ["openssl", "3.0.0-1", "pkg_name+1", "a/b", "1.2.3"] {
+            assert!(valid_lookup_input(valid), "{valid} should be valid");
+        }
+        for invalid in [
+            "", "bad name", "a;b", "a|b", "a\nb", "a&b", "a$b", "http://x",
+        ] {
+            assert!(!valid_lookup_input(invalid), "{invalid} should be invalid");
+        }
+        assert!(!valid_lookup_input(&"a".repeat(129)));
+        assert!(lookup("bad name", "1.0", None).is_err());
+        assert!(lookup("openssl", "1.0", Some("not a cve!")).is_err());
+    }
+
+    /// Unavailable lookups never fabricate findings or claim safety.
+    #[test]
+    fn unavailable_lookup_is_explicit() {
+        let value = unavailable_lookup(
+            "openssl",
+            "3.0.0",
+            "https://api.osv.dev/v1/query",
+            "timeout",
+        );
+        assert_eq!(value["status"], "unavailable");
+        assert_eq!(value["severity"], "unknown");
+        assert_eq!(value["fixed_version"], "unknown");
+        assert_eq!(value["advisories"], json!([]));
     }
 }
