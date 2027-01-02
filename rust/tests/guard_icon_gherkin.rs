@@ -127,8 +127,15 @@ fn read_only_icon(world: &mut GuardIconWorld) {
 fn validation_coverage(world: &mut GuardIconWorld) {
     assert!(world.cargo.contains("guard_icon_gherkin"));
     assert!(world.dagger.contains("guard_icon_gherkin"));
-    assert!(world.bar.contains("F0498"));
+    assert!(world.bar.contains("guardGlyph"));
     assert!(world.bar.contains("Text.PlainText"));
+    for glyph in ["\\u{F0ECC}", "\\u{F0029}", "\\u{F0565}", "\\u{F02D7}"] {
+        assert!(
+            world.bar.contains(glyph),
+            "missing per-state glyph: {glyph}"
+        );
+    }
+    assert!(world.bar.contains("guardGlyph"));
     assert!(world.panel.contains("guardStatusProcess"));
     assert!(world.readme.contains("guard-status"));
 }
