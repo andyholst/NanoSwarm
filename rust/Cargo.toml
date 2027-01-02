@@ -1,6 +1,6 @@
 [package]
 name = "nanoswarm"
-version = "0.0.31"
+version = "0.0.32"
 edition = "2024"
 description = "NanoSwarm Rust vulnerability-triage backend"
 license = "MIT"
