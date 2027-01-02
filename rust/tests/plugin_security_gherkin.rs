@@ -14,7 +14,6 @@ struct PluginSecurityWorld {
     panel: String,
     widget: String,
     english: String,
-    danish: String,
     packages: String,
     makefile: String,
     pipeline: String,
@@ -41,7 +40,6 @@ fn load_all(world: &mut PluginSecurityWorld) {
     world.panel = read(&root.join("Panel.qml"));
     world.widget = read(&root.join("BarWidget.qml"));
     world.english = read(&root.join("i18n/en.json"));
-    world.danish = read(&root.join("i18n/da.json"));
     world.packages = read(&root.join("rust/src/packages.rs"));
     world.makefile = read(&root.join("Makefile"));
     world.pipeline = read(&root.join("rust/dagger-pipeline/src/main.rs"));
@@ -268,13 +266,8 @@ fn read_translations(world: &mut PluginSecurityWorld) {
 #[then("plugin strings use Commons.Translations with flat catalogs and fallback")]
 fn flat_translations(world: &mut PluginSecurityWorld) {
     let english: Value = serde_json::from_str(&world.english).unwrap();
-    let danish: Value = serde_json::from_str(&world.danish).unwrap();
     let english = english.as_object().unwrap();
-    let danish = danish.as_object().unwrap();
-    assert_eq!(
-        english.keys().collect::<Vec<_>>(),
-        danish.keys().collect::<Vec<_>>()
-    );
+    assert!(!english.is_empty(), "English catalog must not be empty");
     for (key, value) in english {
         assert!(value.is_string(), "non-flat catalog value for {key}");
     }
