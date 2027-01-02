@@ -46,7 +46,8 @@ Panel {
     if (guardStatus === "green") return "#8ef0c0"
     return "#8ec9ff"
   }
-  readonly property string guardTooltip: strings.t("guard." + guardStatus)
+  property bool guardStale: false
+  readonly property string guardTooltip: guardStale ? strings.t("guard.stale") : strings.t("guard." + guardStatus)
   property string packageReportStatus: "unavailable"
   property string packageReportError: ""
   property bool packageScanRunning: false
@@ -1397,6 +1398,7 @@ Panel {
         try {
           var value = JSON.parse(text)
           var status = String(value.status)
+          root.guardStale = value.stale === true
           if (status === "critical" || status === "high" || status === "green" || status === "unavailable") {
             root.guardStatus = status
           } else {

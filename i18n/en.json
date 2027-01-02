@@ -44,5 +44,6 @@
   "guard.high": "High CVE reports",
   "guard.green": "No critical or high findings; scan coverage complete",
   "guard.unavailable": "Scan status unavailable or incomplete",
-  "action.close": "Close"
+  "action.close": "Close",
+  "guard.stale": "Scan reports are stale; rescan before trusting this status"
 }

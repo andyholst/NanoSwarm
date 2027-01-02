@@ -44,5 +44,6 @@
   "guard.high": "Høje CVE-rapporter",
   "guard.green": "Ingen kritiske eller høje fund; skanningsdækning er fuldstændig",
   "guard.unavailable": "Skanningsstatus er utilgængelig eller ufuldstændig",
-  "action.close": "Luk"
+  "action.close": "Luk",
+  "guard.stale": "Skanningsrapporter er forældede; genkør scanning før du stoler på status"
 }
