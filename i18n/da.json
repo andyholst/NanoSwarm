@@ -45,5 +45,5 @@
   "guard.green": "Ingen kritiske eller høje fund; skanningsdækning er fuldstændig",
   "guard.unavailable": "Skanningsstatus er utilgængelig eller ufuldstændig",
   "action.close": "Luk",
-  "guard.stale": "Skanningsrapporter er forældede; genkør scanning før du stoler på status"
+  "guard.stale": "Skanningsrapporter er forældede (ældste rapport %1 sekunder gammel); genkør scanning før du stoler på status"
 }

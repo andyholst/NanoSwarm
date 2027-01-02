@@ -112,8 +112,11 @@ fn unavailable_states(world: &mut GuardIconWorld) {
     }
     assert!(world.panel.contains("guardStatus = \"unavailable\""));
     assert!(world.panel.contains("guardStale"));
+    assert!(world.panel.contains("guardAgeSeconds"));
+    assert!(world.panel.contains("value.age_seconds"));
     assert!(world.i18n.contains("guard.unavailable"));
     assert!(world.i18n.contains("guard.stale"));
+    assert!(world.i18n.contains("%1"));
 }
 
 #[then("The icon does not modify packages, configurations, repositories, or external targets.")]
