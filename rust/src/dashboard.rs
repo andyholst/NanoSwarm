@@ -13,6 +13,8 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 const MAX_TEXT_CHARS: usize = 256;
+/// Maximum dashboard entries rendered per section; totals are always preserved.
+const MAX_DASHBOARD_ENTRIES: usize = 256;
 const REPORT_SECTIONS: [(&str, &str, &str); 5] = [
     ("omarchy", "Omarchy/AUR packages", "omarchy-cve-report.json"),
     ("arch", "Arch packages", "arch-cve-report.json"),
@@ -129,6 +131,10 @@ fn unavailable_section(section: &str, label: &str, path: &Path, reason: &str) ->
         "entries": [],
         "artifacts": [],
         "lines": [],
+        "truncated": false,
+        "shown": 0,
+        "total_entries": 0,
+        "quarantined": 0,
     })
 }
 
@@ -207,15 +213,13 @@ fn section_dashboard(section: &str, label: &str, path: &Path) -> Value {
     };
     let status = view_status::package_status(path);
     let mut entries = Vec::new();
+    let mut quarantined = 0usize;
     for (index, finding) in findings.iter().enumerate() {
         let cve = finding["cve"].as_str().unwrap_or_default();
         if !valid_cve_identifier(cve) {
-            return unavailable_section(
-                section,
-                label,
-                path,
-                "report contains an invalid CVE identifier",
-            );
+            // Quarantine the invalid entry instead of discarding the section.
+            quarantined += 1;
+            continue;
         }
         let mut entry = canonical_finding(section, finding);
         entry["dashboard_status"] = json!("vulnerable");
@@ -244,7 +248,10 @@ fn section_dashboard(section: &str, label: &str, path: &Path) -> Value {
         };
         (rank, artifact_name(entry), text(entry, "cve"))
     });
-    let artifacts: Vec<Value> = entries
+    let total_entries = entries.len();
+    let truncated = total_entries > MAX_DASHBOARD_ENTRIES;
+    entries.truncate(MAX_DASHBOARD_ENTRIES);
+    let mut artifacts: Vec<Value> = entries
         .iter()
         .map(|entry| {
             json!({
@@ -263,33 +270,46 @@ fn section_dashboard(section: &str, label: &str, path: &Path) -> Value {
         .unwrap_or_else(|| "none".into());
     let finding_count = status["findings"].as_u64().unwrap_or(0);
     let uncovered = status["uncovered"].as_u64().unwrap_or(0);
-    let unavailable = status["unavailable"].as_u64().unwrap_or(0);
+    // Quarantined (invalid) entries count as unavailable, never as clean.
+    let unavailable = status["unavailable"].as_u64().unwrap_or(0) + quarantined as u64;
     let summary = format!(
         "{label}: {finding_count} findings; highest {highest}; uncovered {uncovered}; unavailable {unavailable}"
     );
-    let value = json!({
-        "id": section,
-        "label": label,
-        "report_path": bounded(&path.to_string_lossy()),
-        "status": status["status"],
-        "finding_count": finding_count,
-        "uncovered": uncovered,
-        "unavailable": unavailable,
-        "complete": status["complete"],
-        "highest_severity": highest,
-        "summary": bounded(&summary),
-        "reason": status["reason"].as_str().unwrap_or(""),
-        "entries": entries,
-        "artifacts": artifacts,
-        "inventory": report.get("inventory").cloned().unwrap_or_else(|| json!([])),
-        "lines": entries.iter().map(|entry| entry["line"].clone()).collect::<Vec<_>>(),
-    });
-    if serde_json::to_string(&value)
+    let build_value = |entries: &[Value], artifacts: &[Value], truncated: bool| {
+        json!({
+            "id": section,
+            "label": label,
+            "report_path": bounded(&path.to_string_lossy()),
+            "status": status["status"],
+            "finding_count": finding_count,
+            "uncovered": uncovered,
+            "unavailable": unavailable,
+            "complete": status["complete"],
+            "highest_severity": highest,
+            "summary": bounded(&summary),
+            "reason": status["reason"].as_str().unwrap_or(""),
+            "entries": entries,
+            "artifacts": artifacts,
+            "inventory": report.get("inventory").cloned().unwrap_or_else(|| json!([])),
+            "lines": entries.iter().map(|entry| entry["line"].clone()).collect::<Vec<_>>(),
+            "truncated": truncated,
+            "shown": entries.len(),
+            "total_entries": total_entries,
+            "quarantined": quarantined,
+        })
+    };
+    // Bound the serialized section without ever discarding it: drop
+    // lowest-severity entries until it fits, preserving totals.
+    let mut value = build_value(&entries, &artifacts, truncated);
+    while serde_json::to_string(&value)
         .map(|text| text.len())
         .unwrap_or(usize::MAX)
         > MAX_JSON_BYTES
+        && !entries.is_empty()
     {
-        return unavailable_section(section, label, path, "dashboard section exceeds size limit");
+        entries.pop();
+        artifacts.pop();
+        value = build_value(&entries, &artifacts, true);
     }
     value
 }
@@ -345,6 +365,9 @@ fn ports_section(configuration: &Value) -> Value {
     } else {
         "no-known-vulnerability"
     };
+    let total_entries = entries.len();
+    let truncated = total_entries > MAX_DASHBOARD_ENTRIES;
+    entries.truncate(MAX_DASHBOARD_ENTRIES);
     let artifacts: Vec<Value> = entries
         .iter()
         .map(|entry| {
@@ -377,6 +400,10 @@ fn ports_section(configuration: &Value) -> Value {
         "entries": entries,
         "artifacts": artifacts,
         "lines": entries.iter().map(|entry| entry["line"].clone()).collect::<Vec<_>>(),
+        "truncated": truncated,
+        "shown": entries.len(),
+        "total_entries": total_entries,
+        "quarantined": 0,
     })
 }
 
@@ -554,5 +581,236 @@ mod tests {
         assert_eq!(ports["entries"][0]["dashboard_status"], "inventory");
         assert_eq!(ports["entries"][0]["scope"], "loopback");
         let _ = fs::remove_dir_all(root);
+    }
+
+    /// Oversized sections are capped and marked truncated, never discarded.
+    #[test]
+    fn large_sections_are_capped_not_discarded() {
+        let root =
+            std::env::temp_dir().join(format!("nanoswarm-dashboard-cap-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let findings: Vec<Value> = (0..300)
+            .map(|index| {
+                json!({
+                    "cve": format!("CVE-2026-{:04}", index),
+                    "package": format!("pkg-{index}"),
+                    "installed_version": "1.0",
+                    "severity": "low",
+                    "status": "affected",
+                    "source": "OSV"
+                })
+            })
+            .collect();
+        let path = write_report(
+            &root,
+            "arch-cve-report.json",
+            json!({"section": "arch", "findings": findings, "uncovered": []}),
+        );
+        let section = section_dashboard("arch", "Arch packages", &path);
+        assert_eq!(section["status"], "vulnerable");
+        assert_eq!(section["truncated"], true);
+        assert_eq!(section["total_entries"], 300);
+        assert_eq!(section["shown"], 256);
+        assert_eq!(section["entries"].as_array().unwrap().len(), 256);
+        assert_eq!(section["finding_count"], 300);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// One invalid CVE entry is quarantined, not fatal to the section.
+    #[test]
+    fn invalid_cve_is_quarantined_not_fatal() {
+        let root = std::env::temp_dir().join(format!(
+            "nanoswarm-dashboard-quarantine-{}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let path = write_report(
+            &root,
+            "arch-cve-report.json",
+            json!({
+                "section": "arch",
+                "findings": [
+                    {"cve": "not a valid id!", "package": "bad", "installed_version": "1", "severity": "high", "status": "affected"},
+                    {"cve": "CVE-2026-0001", "package": "openssl", "installed_version": "3.0", "severity": "high", "status": "affected"}
+                ],
+                "uncovered": []
+            }),
+        );
+        let section = section_dashboard("arch", "Arch packages", &path);
+        assert_eq!(section["entries"].as_array().unwrap().len(), 1);
+        assert_eq!(section["entries"][0]["package"], "openssl");
+        assert_eq!(section["quarantined"], 1);
+        assert!(section["unavailable"].as_u64().unwrap() >= 1);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// Zero findings with uncovered artifacts is not a clean/safe section.
+    #[test]
+    fn zero_findings_with_uncovered_is_not_clean() {
+        let root = std::env::temp_dir().join(format!(
+            "nanoswarm-dashboard-uncovered-{}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let path = write_report(
+            &root,
+            "omarchy-cve-report.json",
+            json!({
+                "section": "omarchy",
+                "findings": [],
+                "uncovered": [{"package": "pacman", "installed_version": "6.0", "status": "uncovered", "reason": "no matching advisory"}]
+            }),
+        );
+        let section = section_dashboard("omarchy", "Omarchy/AUR packages", &path);
+        assert_eq!(section["status"], "uncovered");
+        assert_eq!(section["complete"], false);
+        assert_eq!(section["uncovered"], 1);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// Long report paths are bounded and do not discard the section.
+    #[test]
+    fn long_report_path_is_bounded_and_kept() {
+        let root = std::env::temp_dir().join(format!(
+            "nanoswarm-dashboard-longpath-{}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let mut deep = root.clone();
+        for _ in 0..8 {
+            deep = deep.join(&"a".repeat(40));
+        }
+        deep = deep.join("arch-cve-report.json");
+        fs::create_dir_all(deep.parent().unwrap()).unwrap();
+        fs::write(&deep, r#"{"section":"arch","findings":[],"uncovered":[]}"#).unwrap();
+        let section = section_dashboard("arch", "Arch packages", &deep);
+        assert!(section["report_path"].as_str().unwrap().len() <= 256);
+        assert_ne!(section["status"], "unavailable");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// Permutation: every affected/uncovered/unavailable combination keeps
+    /// status, completeness, and totals invariants.
+    #[test]
+    fn status_permutations_keep_invariants() {
+        for affected in [0usize, 1, 3] {
+            for uncovered_count in [0usize, 1, 2] {
+                for unavailable_count in [0usize, 1] {
+                    let root = std::env::temp_dir().join(format!(
+                        "nanoswarm-dashboard-perm-{}-{}-{}-{}",
+                        std::process::id(),
+                        affected,
+                        uncovered_count,
+                        unavailable_count
+                    ));
+                    fs::create_dir_all(&root).unwrap();
+                    let findings: Vec<Value> = (0..affected)
+                        .map(|index| {
+                            json!({
+                                "cve": format!("CVE-2026-{:04}", index),
+                                "package": format!("pkg-{index}"),
+                                "installed_version": "1.0",
+                                "severity": "high",
+                                "status": "affected",
+                                "source": "OSV"
+                            })
+                        })
+                        .collect();
+                    let uncovered: Vec<Value> = (0..uncovered_count)
+                        .map(|index| {
+                            json!({
+                                "package": format!("uncovered-{index}"),
+                                "installed_version": "1.0",
+                                "status": "uncovered",
+                                "reason": "no matching advisory"
+                            })
+                        })
+                        .collect();
+                    let checks: Vec<Value> = (0..unavailable_count)
+                        .map(|index| {
+                            json!({
+                                "check": format!("source-{index}"),
+                                "status": "unavailable",
+                                "reason": "source unavailable"
+                            })
+                        })
+                        .collect();
+                    let path = write_report(
+                        &root,
+                        "arch-cve-report.json",
+                        json!({
+                            "section": "arch",
+                            "findings": findings,
+                            "uncovered": uncovered,
+                            "checks": checks
+                        }),
+                    );
+                    let section = section_dashboard("arch", "Arch packages", &path);
+                    let expected_status = if unavailable_count > 0 {
+                        "unavailable"
+                    } else if affected > 0 {
+                        "vulnerable"
+                    } else if uncovered_count > 0 {
+                        "uncovered"
+                    } else {
+                        "no-known-vulnerability"
+                    };
+                    assert_eq!(
+                        section["status"], expected_status,
+                        "affected={affected} uncovered={uncovered_count} unavailable={unavailable_count}"
+                    );
+                    assert_eq!(
+                        section["complete"],
+                        uncovered_count == 0 && unavailable_count == 0
+                    );
+                    assert_eq!(section["finding_count"], affected as u64);
+                    assert_eq!(section["uncovered"], uncovered_count as u64);
+                    assert_eq!(
+                        section["total_entries"],
+                        affected + uncovered_count + unavailable_count
+                    );
+                    assert_eq!(section["shown"], section["total_entries"]);
+                    assert_eq!(section["truncated"], false);
+                    let _ = fs::remove_dir_all(root);
+                }
+            }
+        }
+    }
+
+    /// Permutation: entry counts around the cap keep shown/total invariants.
+    #[test]
+    fn cap_permutations_keep_invariants() {
+        for count in [0usize, 1, 255, 256, 257, 300, 512] {
+            let root = std::env::temp_dir().join(format!(
+                "nanoswarm-dashboard-capperm-{}-{}",
+                std::process::id(),
+                count
+            ));
+            fs::create_dir_all(&root).unwrap();
+            let findings: Vec<Value> = (0..count)
+                .map(|index| {
+                    json!({
+                        "cve": format!("CVE-2026-{:04}", index),
+                        "package": format!("pkg-{index}"),
+                        "installed_version": "1.0",
+                        "severity": "low",
+                        "status": "affected",
+                        "source": "OSV"
+                    })
+                })
+                .collect();
+            let path = write_report(
+                &root,
+                "arch-cve-report.json",
+                json!({"section": "arch", "findings": findings, "uncovered": []}),
+            );
+            let section = section_dashboard("arch", "Arch packages", &path);
+            assert_eq!(section["total_entries"], count);
+            assert_eq!(section["finding_count"], count as u64);
+            assert_eq!(section["shown"], count.min(256));
+            assert_eq!(section["truncated"], count > 256);
+            assert_eq!(section["entries"].as_array().unwrap().len(), count.min(256));
+            let _ = fs::remove_dir_all(root);
+        }
     }
 }
