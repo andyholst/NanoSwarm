@@ -441,6 +441,32 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
+    /// Eval: missing-CVE uncovered packages must be analyzed, never treated as safe.
+    #[test]
+    fn pentest_prompt_eval_missing_cve_is_not_safe() {
+        let root =
+            std::env::temp_dir().join(format!("nanoswarm-pentest-eval-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let path = write_pentest_fixture(
+            &root,
+            "arch",
+            json!([]),
+            json!([{"package": "openssl", "installed_version": "3.0.0", "status": "uncovered", "reason": "no matching advisory"}]),
+        );
+        let prompt = pentest_prompt(&path, "arch").unwrap();
+        for needle in [
+            "uncovered packages=1",
+            "package=openssl",
+            "Perform package/advisory lookup",
+            "never infer safety from missing data",
+            "unknown fields",
+            "maintainer=unknown",
+        ] {
+            assert!(prompt.contains(needle), "missing eval field: {needle}");
+        }
+        let _ = fs::remove_dir_all(root);
+    }
+
     /// Configuration prompts include actionable sockets but not informational inventory rows.
     #[test]
     fn pentest_prompt_covers_actionable_configuration_findings() {

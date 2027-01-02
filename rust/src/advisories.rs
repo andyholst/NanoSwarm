@@ -74,7 +74,7 @@ fn cvss_score(text: &str) -> Option<f64> {
 }
 
 /// Extracts OSV severity from database metadata or CVSS vectors.
-fn osv_severity(record: &Value) -> String {
+pub(crate) fn osv_severity(record: &Value) -> String {
     if let Some(severity) = record["database_specific"]["severity"].as_str() {
         let normalized = normalize_severity(severity);
         if normalized != "unknown" {

@@ -32,6 +32,7 @@ const GHERKIN_TESTS: &[&str] = &[
     "package_matching_gherkin",
     "configuration_hardening_gherkin",
     "package_dashboard_bounds_gherkin",
+    "advisory_lookup_gherkin",
     "hotfix_rescan_gherkin",
     "kernel_scanning_gherkin",
     "scanner_quality_gherkin",

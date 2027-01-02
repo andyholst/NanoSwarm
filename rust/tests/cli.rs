@@ -80,3 +80,29 @@ fn cli_parses_and_sorts_made_up_image_report() {
         "older/arch:latest|openssl|CVE-2026-0001|critical|3.0.1\nolder/arch:latest|zlib|CVE-2026-0002|low|\n"
     );
 }
+
+/// Real CLI integration: invalid lookup input fails before any network access.
+#[test]
+fn cli_lookup_rejects_invalid_input_before_network() {
+    let output = Command::new(env!("CARGO_BIN_EXE_nanoswarm"))
+        .args(["lookup", "bad name", "1.0"])
+        .output()
+        .expect("run lookup with invalid input");
+    assert!(!output.status.success());
+    let error = String::from_utf8(output.stderr).expect("utf8 stderr");
+    assert!(
+        error.contains("invalid package or version"),
+        "stderr: {error}"
+    );
+}
+
+#[test]
+fn cli_lookup_rejects_invalid_cve_before_network() {
+    let output = Command::new(env!("CARGO_BIN_EXE_nanoswarm"))
+        .args(["lookup", "openssl", "3.0.0", "not a cve!"])
+        .output()
+        .expect("run lookup with invalid CVE");
+    assert!(!output.status.success());
+    let error = String::from_utf8(output.stderr).expect("utf8 stderr");
+    assert!(error.contains("invalid CVE identifier"), "stderr: {error}");
+}
