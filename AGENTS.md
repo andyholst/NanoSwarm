@@ -69,7 +69,7 @@ make hook-check
 - Before updating or creating a PR, run `make pr-preflight` or `hooks/pr-preflight.sh`. The hook fetches the latest `origin/main`, diffs against it, and runs the full suite through Make and the Rust Dagger pipeline.
 - Squash each PR into one atomic commit. Use exactly one literal `closes #N` in the commit message and exactly one in the PR body. Do not add a separate `Issue #N` line, repeat `#N` in the PR title, or add a full issue URL to the PR body. Run `hooks/pr-close-check.sh <pr-title> <pr-body-file>` before creating or updating the PR.
 - Before starting work in a new worktree, fetch the upstream remote and pull or rebase onto the latest upstream `main`; never start from a stale branch.
-- After a PR is merged, clean up its related worktree and any merged local branch after fetching or pulling the latest upstream `main`; do not leave stale worktrees behind.
+- After a PR is merged, fetch and rebase or fast-forward the local `main` onto the latest upstream `main`. From that updated main worktree, run `make plugin-test` for a complete CLI/plugin reinstall and enablement validation, and run `make test`, including the registered `agent_pentest_gherkin` target, to exercise pentest prompt generation and direct CLI failure paths. Then clean up the related worktree and merged local branch; preserve unrelated worktrees. Never start an agent-assisted pentest automatically. After a PR is merged, clean up its related worktree and any merged local branch after fetching or pulling the latest upstream `main`; do not leave stale worktrees behind.
 
 ## Issue completion and delivery
 
