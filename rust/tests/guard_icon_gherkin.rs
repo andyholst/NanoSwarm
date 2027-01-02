@@ -151,7 +151,7 @@ fn i18n_catalogs_have_full_key_parity(_world: &mut GuardIconWorld) {
         &root.join("i18n/en.json"),
     ))
     .expect("en.json parses");
-    for name in ["da", "de", "fr", "es", "pt", "ja"] {
+    for name in ["da", "de", "fr", "es", "pt", "ja", "it", "nl", "sv", "ru"] {
         let catalog = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&read(
             &root.join(format!("i18n/{name}.json")),
         ))
