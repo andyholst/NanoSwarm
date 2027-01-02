@@ -143,6 +143,38 @@ fn validation_coverage(world: &mut GuardIconWorld) {
     assert!(world.readme.contains("guard-status"));
 }
 
+/// Every shipped catalog has the same keys as English and keeps placeholders.
+#[then("Every shipped i18n catalog has full key parity with English")]
+fn i18n_catalogs_have_full_key_parity(_world: &mut GuardIconWorld) {
+    let root = repo_root();
+    let english = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&read(
+        &root.join("i18n/en.json"),
+    ))
+    .expect("en.json parses");
+    for name in ["da", "de", "fr", "es", "pt", "ja"] {
+        let catalog = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&read(
+            &root.join(format!("i18n/{name}.json")),
+        ))
+        .unwrap_or_else(|error| panic!("{name}.json parses: {error}"));
+        assert_eq!(
+            catalog.keys().collect::<Vec<_>>().len(),
+            english.keys().collect::<Vec<_>>().len(),
+            "{name} key count"
+        );
+        for (key, value) in &english {
+            let translated = catalog
+                .get(key)
+                .unwrap_or_else(|| panic!("{name} missing {key}"));
+            if value.as_str().is_some_and(|text| text.contains("%1")) {
+                assert!(
+                    translated.as_str().is_some_and(|text| text.contains("%1")),
+                    "{name} {key} keeps %1"
+                );
+            }
+        }
+    }
+}
+
 fn main() {
     let feature = repo_root()
         .join("features/guard_icon.feature")

@@ -32,3 +32,4 @@ Feature: NanoSwarm issue #39 aggregated guard icon
     Given guard icon sources
     When the sources are read
     Then Rust and QML tests cover aggregation, color selection, and unavailable states.
+    And Every shipped i18n catalog has full key parity with English
