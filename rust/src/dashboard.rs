@@ -281,6 +281,7 @@ fn section_dashboard(section: &str, label: &str, path: &Path) -> Value {
         "reason": status["reason"].as_str().unwrap_or(""),
         "entries": entries,
         "artifacts": artifacts,
+        "inventory": report.get("inventory").cloned().unwrap_or_else(|| json!([])),
         "lines": entries.iter().map(|entry| entry["line"].clone()).collect::<Vec<_>>(),
     });
     if serde_json::to_string(&value)
@@ -300,14 +301,35 @@ fn is_port_entry(entry: &Value) -> bool {
 }
 
 /// Derives the open-ports view from the configuration report without another scan.
+///
+/// Includes both listening-port findings and inventory-only sockets (loopback,
+/// tailnet, local, mDNS), so inventory sockets do not vanish when they stop
+/// being findings. The section is always derived, never an independent scan.
 fn ports_section(configuration: &Value) -> Value {
-    let entries: Vec<Value> = configuration["entries"]
+    let mut entries: Vec<Value> = configuration["entries"]
         .as_array()
         .into_iter()
         .flatten()
         .filter(|entry| is_port_entry(entry))
         .cloned()
         .collect();
+    for item in configuration["inventory"].as_array().into_iter().flatten() {
+        let mut entry = item.clone();
+        entry["dashboard_status"] = json!("inventory");
+        entry["cve"] = json!("inventory");
+        entry["package"] = json!("listening-port");
+        entry["configuration"] = json!("listening-port");
+        entry["severity"] = json!("unknown");
+        entry["installed_version"] = json!("unknown");
+        entry["source"] = json!("configuration");
+        entry["derived"] = json!(true);
+        entry["line"] = json!(format!(
+            "inventory|{}|{}|unknown|unknown|configuration|inventory",
+            bounded(entry["host"].as_str().unwrap_or("unknown")),
+            entry["port"]
+        ));
+        entries.push(entry);
+    }
     let status = if configuration["status"].as_str() == Some("unavailable") {
         "unavailable"
     } else if entries
@@ -341,6 +363,8 @@ fn ports_section(configuration: &Value) -> Value {
     json!({
         "id": "ports",
         "label": "Open ports",
+        "derived": true,
+        "source": "configuration",
         "report_path": configuration["report_path"],
         "status": status,
         "finding_count": finding_count,
@@ -494,6 +518,41 @@ mod tests {
             .unwrap();
         assert_eq!(ports["entries"].as_array().unwrap().len(), 1);
         assert_eq!(ports["entries"][0]["package"], "listening-port");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// Ports view includes inventory-only sockets and is marked derived.
+    #[test]
+    fn ports_include_inventory_and_are_derived() {
+        let root = std::env::temp_dir().join(format!(
+            "nanoswarm-dashboard-ports-inventory-{}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        write_report(
+            &root,
+            "configuration-cve-report.json",
+            json!({
+                "section": "configuration",
+                "findings": [],
+                "uncovered": [],
+                "checks": [{"check":"listening-port","status":"available"}],
+                "inventory": [
+                    {"host":"127.0.0.1","port":8080,"protocol":"tcp","kind":"listening","scope":"loopback","process":"unknown"}
+                ]
+            }),
+        );
+        let dashboard = dashboard_status(&root);
+        let ports = dashboard["sections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|section| section["id"] == "ports")
+            .unwrap();
+        assert_eq!(ports["derived"], true);
+        assert_eq!(ports["entries"].as_array().unwrap().len(), 1);
+        assert_eq!(ports["entries"][0]["dashboard_status"], "inventory");
+        assert_eq!(ports["entries"][0]["scope"], "loopback");
         let _ = fs::remove_dir_all(root);
     }
 }

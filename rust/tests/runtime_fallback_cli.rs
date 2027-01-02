@@ -49,6 +49,9 @@ mod packages;
 #[path = "../src/pins.rs"]
 mod pins;
 #[allow(dead_code)]
+#[path = "../src/provenance.rs"]
+mod provenance;
+#[allow(dead_code)]
 #[path = "../src/reporting.rs"]
 mod reporting;
 #[allow(dead_code)]

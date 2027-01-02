@@ -38,3 +38,21 @@ Feature: NanoSwarm issue #13 configuration and listening-port hardening
     Given hardening sources
     When the sources are read
     Then Made-up insecure configuration fixtures verify hardening findings.
+
+  @serial
+  Scenario: Loopback, tailnet, local, and mDNS sockets are inventory only, not high findings.
+    Given hardening sources
+    When the sources are read
+    Then Loopback, tailnet, local, and mDNS sockets are inventory only, not high findings.
+
+  @serial
+  Scenario: Wildcard sockets are high findings and UDP sockets are bound sockets.
+    Given hardening sources
+    When the sources are read
+    Then Wildcard sockets are high findings and UDP sockets are bound sockets.
+
+  @serial
+  Scenario: The ports view is derived from configuration findings and inventory.
+    Given hardening sources
+    When the sources are read
+    Then The ports view is derived from configuration findings and inventory.

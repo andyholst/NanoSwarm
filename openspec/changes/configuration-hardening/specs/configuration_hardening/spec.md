@@ -40,3 +40,18 @@ Then Missing or unavailable sources are reported explicitly rather than treated 
 Given hardening sources
 When the sources are read
 Then Made-up insecure configuration fixtures verify hardening findings.
+
+### Scenario: Loopback, tailnet, local, and mDNS sockets are inventory only, not high findings.
+Given loopback, tailnet, local, or mDNS socket fixtures
+When scan_hardening reads /proc/net fixtures
+Then those sockets appear in the inventory with a scope and no high finding is emitted for them.
+
+### Scenario: Wildcard sockets are high findings and UDP sockets are bound sockets.
+Given a wildcard TCP listener and a wildcard UDP socket
+When scan_hardening reads /proc/net fixtures
+Then the TCP listener is a high wildcard finding and the UDP socket is a bound socket with kind bound.
+
+### Scenario: The ports view is derived from configuration findings and inventory.
+Given a configuration report with findings and inventory-only sockets
+When dashboard_status renders the ports section
+Then the ports section includes both, is marked derived, and does not claim independent coverage.
