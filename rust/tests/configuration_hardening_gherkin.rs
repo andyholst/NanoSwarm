@@ -15,6 +15,7 @@ struct ConfigurationHardeningWorld {
     readme: String,
     cargo_manifest: String,
     pipeline: String,
+    dashboard: String,
     spec: String,
     feature: String,
 }
@@ -41,6 +42,7 @@ fn load_sources(world: &mut ConfigurationHardeningWorld) {
     world.readme = read(&root.join("README.md"));
     world.cargo_manifest = read(&root.join("rust/Cargo.toml"));
     world.pipeline = read(&root.join("rust/dagger-pipeline/src/main.rs"));
+    world.dashboard = read(&root.join("rust/src/dashboard.rs"));
     world.spec = read(
         &root
             .join("openspec/changes/configuration-hardening/specs/configuration_hardening/spec.md"),
@@ -167,8 +169,8 @@ fn made_up_fixtures(world: &mut ConfigurationHardeningWorld) {
             .contains("name = \"configuration_hardening_gherkin\"")
     );
     assert!(world.pipeline.contains("configuration_hardening_gherkin"));
-    assert_eq!(world.spec.matches("### Scenario:").count(), 6);
-    assert_eq!(world.feature.matches("Scenario:").count(), 6);
+    assert_eq!(world.spec.matches("### Scenario:").count(), 9);
+    assert_eq!(world.feature.matches("Scenario:").count(), 9);
 }
 
 fn main() {
@@ -177,4 +179,44 @@ fn main() {
         .to_string_lossy()
         .to_string();
     futures::executor::block_on(ConfigurationHardeningWorld::run(feature));
+}
+
+#[then("Loopback, tailnet, local, and mDNS sockets are inventory only, not high findings.")]
+fn inventory_only(world: &mut ConfigurationHardeningWorld) {
+    for text in [
+        "inventory",
+        "SocketClass",
+        "informational",
+        "classify_socket",
+        "socket_classes_distinguish_local_inventory_from_exposure",
+    ] {
+        assert!(
+            world.hardening.contains(text),
+            "missing inventory detail: {text}"
+        );
+    }
+}
+
+#[then("Wildcard sockets are high findings and UDP sockets are bound sockets.")]
+fn wildcard_and_udp(world: &mut ConfigurationHardeningWorld) {
+    for text in ["Wildcard", "\"high\"", "json!(kind)", "\"bound\""] {
+        assert!(
+            world.hardening.contains(text),
+            "missing wildcard/udp detail: {text}"
+        );
+    }
+}
+
+#[then("The ports view is derived from configuration findings and inventory.")]
+fn ports_derived(world: &mut ConfigurationHardeningWorld) {
+    for text in [
+        "ports_include_inventory_and_are_derived",
+        "\"derived\": true",
+        "dashboard_status",
+    ] {
+        assert!(
+            world.dashboard.contains(text),
+            "missing ports derivation detail: {text}"
+        );
+    }
 }
