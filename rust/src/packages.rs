@@ -793,6 +793,7 @@ fn classify_osv_response(record: &Value, package: &str, version: &str, source_ur
             "source": source_url,
             "evidence": "no advisory matched this package and version",
             "advisories": [],
+            "advisory_details": [],
         });
     };
     let first = &vulns[0];
@@ -827,6 +828,11 @@ fn classify_osv_response(record: &Value, package: &str, version: &str, source_ur
         "source": source_url,
         "evidence": first["summary"].as_str().unwrap_or("unknown"),
         "advisories": vulns.iter().take(10).filter_map(|value| value["id"].as_str()).collect::<Vec<_>>(),
+        "advisory_details": vulns.iter().take(10).map(|vuln| json!({
+            "id": vuln["id"].as_str().unwrap_or("unknown"),
+            "severity": crate::advisories::osv_severity(vuln),
+            "fixed_version": osv_fixed_version(vuln),
+        })).collect::<Vec<_>>(),
     })
 }
 
@@ -842,6 +848,7 @@ fn unavailable_lookup(package: &str, version: &str, source_url: &str, error: &st
         "source": source_url,
         "evidence": error.chars().take(MAX_STRING_CHARS).collect::<String>(),
         "advisories": [],
+        "advisory_details": [],
     })
 }
 
@@ -1229,6 +1236,28 @@ mod tests {
         assert_eq!(result["fixed_version"], "3.0.1");
         assert_eq!(result["advisory_count"], 3);
         assert_eq!(result["advisories"], json!(["GHSA-1", "GHSA-2", "GHSA-3"]));
+        assert_eq!(
+            result["advisory_details"],
+            json!([
+                {"id": "GHSA-1", "severity": "medium", "fixed_version": "unknown"},
+                {"id": "GHSA-2", "severity": "critical", "fixed_version": "3.0.1"},
+                {"id": "GHSA-3", "severity": "high", "fixed_version": "unknown"},
+            ])
+        );
+
+        // Details are capped at 10 while advisory_count reports the total.
+        let many: Vec<Value> = (0..12)
+            .map(|index| json!({"id": format!("GHSA-{index}"), "severity": [{"score": "5.0"}]}))
+            .collect();
+        let capped = classify_osv_response(
+            &json!({"vulns": many}),
+            "openssl",
+            "3.0.0",
+            "https://api.osv.dev/v1/query",
+        );
+        assert_eq!(capped["advisory_count"], 12);
+        assert_eq!(capped["advisory_details"].as_array().unwrap().len(), 10);
+        assert_eq!(capped["advisory_details"][9]["id"], "GHSA-9");
 
         // Order does not matter: highest severity wins from any position.
         let reversed = json!({"vulns": [
