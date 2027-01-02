@@ -93,6 +93,8 @@ Panel {
     return selectedImageReportLine
   }
   property string imageReportError: ""
+  property string pentestOutput: ""
+  property string pentestError: ""
   property bool cveReportsGenerating: false
   readonly property var stars: [
     {x: 0.06, y: 0.10}, {x: 0.18, y: 0.24}, {x: 0.31, y: 0.08},
@@ -260,6 +262,24 @@ Panel {
     root.closeImageReportDetail()
     root.close()
     agentProcess.running = true
+  }
+
+  function runPentestAnalysis() {
+    var entry = root.selectedDashboardEntry
+    if (!entry || !entry.report_path || !entry.section ||
+        ["docker", "arch", "omarchy", "configuration", "kernel"].indexOf(entry.section) < 0) {
+      root.imageReportError = "The selected report has no valid pentest target."
+      root.detailStatus = "failed"
+      return
+    }
+    root.pentestOutput = ""
+    root.pentestError = ""
+    root.imageReportError = ""
+    root.detailStatus = "loading"
+    root.detailOutput = ""
+    pentestProcess.command = root.nanoswarmCommand(["agent-pentest", entry.report_path, entry.section])
+    pentestProcess.running = false
+    pentestProcess.running = true
   }
 
   function showImageReportDetail(line) {
@@ -963,6 +983,26 @@ Panel {
         anchors.left: parent.left
         anchors.bottom: parent.bottom
         anchors.leftMargin: Style.space(16)
+        anchors.bottomMargin: Style.space(56)
+        visible: root.selectedDashboardEntry !== null &&
+          ["docker", "arch", "omarchy", "configuration", "kernel"].indexOf(root.selectedDashboardEntry.section) >= 0 &&
+          (root.selectedDashboardEntry.dashboard_status === "vulnerable" || root.selectedDashboardEntry.dashboard_status === "uncovered")
+        text: strings.t("action.pentest")
+        textFormat: Text.PlainText
+        color: root.lcarsBlue
+        font.family: "monospace"
+        font.pixelSize: Style.font.body
+        MouseArea {
+          objectName: "pentestButton"
+          anchors.fill: parent
+          onClicked: root.runPentestAnalysis()
+        }
+      }
+
+      Text {
+        anchors.left: parent.left
+        anchors.bottom: parent.bottom
+        anchors.leftMargin: Style.space(16)
         anchors.bottomMargin: Style.space(16)
         visible: (root.selectedDashboardEntry === null && root.selectedImageReportIndex >= 0 && root.selectedImageReportCve !== "uncovered") || (root.selectedDashboardEntry !== null && root.selectedDashboardEntry.dashboard_status === "vulnerable")
         text: strings.t("action.agent")
@@ -1099,6 +1139,27 @@ Panel {
   Process {
     id: agentProcess
     command: root.nanoswarmCommand(["agent-prompt", "Inspect the selected NanoSwarm CVE."])
+  }
+
+  Process {
+    id: pentestProcess
+    command: root.nanoswarmCommand(["agent-pentest-prompt", root.reportDirectory(), "configuration"])
+    stdout: StdioCollector {
+      id: pentestOutputCollector
+      waitForEnd: true
+      onStreamFinished: root.pentestOutput = text
+    }
+    stderr: StdioCollector {
+      id: pentestErrorCollector
+      waitForEnd: true
+      onStreamFinished: root.pentestError = text.trim()
+    }
+    onExited: function(exitCode) {
+      root.detailStatus = exitCode === 0 ? "output" : "failed"
+      root.detailOutput = root.pentestOutput || root.selectedImageReportLine
+      if (exitCode !== 0)
+        root.imageReportError = root.pentestError || "Pentest analysis failed."
+    }
   }
 
   Process {

@@ -35,6 +35,7 @@
   "scan.ports": "Scan open ports",
   "scan.all": "Scan all views",
   "action.agent": "Agent",
+  "action.pentest": "Pentest analysis",
   "action.cve": "CVE %1",
   "action.advisory": "Advisory %1",
   "action.maintainer": "Maintainer / upstream %1",

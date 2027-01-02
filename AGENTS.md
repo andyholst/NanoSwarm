@@ -71,6 +71,11 @@ make hook-check
 - Before starting work in a new worktree, fetch the upstream remote and pull or rebase onto the latest upstream `main`; never start from a stale branch.
 - After a PR is merged, clean up its related worktree and any merged local branch after fetching or pulling the latest upstream `main`; do not leave stale worktrees behind.
 
+## Issue completion and delivery
+
+- Complete one issue at a time in a separate worktree. After its required tests and validation pass, squash the work into one atomic commit, push the issue branch to the verified repository remote, and create or update a PR related to that issue before ending the task.
+- Do not end with only local changes. Never push directly to `main` or merge without explicit user approval, and never run GitHub Actions runners or workflows.
+
 ## Rust code standards
 
 - All Rust code and tests must have module documentation and clear function/type documentation.
